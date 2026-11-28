@@ -1,0 +1,11 @@
+Customer: I ordered a black mixer grinder and received a white electric kettle. Order SN-2209457.
+Agent: Hi Meena, I'm so sorry you received the wrong item. When was it delivered?
+Customer: Yesterday evening.
+Agent: Thank you. Since you're reporting within 48 hours of delivery, you're eligible for a free replacement or a full refund with no return fee.
+Customer: I want the mixer only, I need it this week.
+Agent: Could you upload a photo of the item and the shipping label in the chat? An unboxing video also helps if you have one.
+Customer: Uploaded both photos now.
+Agent: Thank you, Meena. I've raised the replacement under TKT-604118. Our courier will pick up the kettle and deliver the mixer grinder at the same time.
+Customer: Will I be charged anything extra?
+Agent: No, there's no charge at all for a wrong-item replacement.
+Customer: Okay good, thank you for sorting it quickly.

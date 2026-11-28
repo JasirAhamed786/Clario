@@ -1,0 +1,11 @@
+Customer: Hi, my order SN-4827163 was supposed to arrive on Monday. It's Thursday and tracking still says "in transit".
+Agent: Hi Priya, I'm really sorry your order hasn't reached you yet. Let me check SN-4827163 for you right away.
+Customer: Please check, it's a gift for my brother's birthday on Saturday.
+Agent: I can see the parcel is at the Bengaluru hub. Standard delivery is 3–7 days and your order is now past its promised date, so I've flagged it to the delivery team as a priority.
+Customer: Flagged means what exactly? Will it come before Saturday or not?
+Agent: I don't want to over-promise, Priya. I've raised ticket TKT-381920 and the team will update you within 24 hours with a confirmed delivery slot.
+Customer: Okay. If it doesn't come by Saturday I want to cancel.
+Agent: That's completely fair. Since the order has shipped, you can refuse it at delivery or request a return, and the refund goes back to your UPI in 1–3 business days after the return is processed.
+Customer: Fine. Please make sure someone actually updates me.
+Agent: You'll get an update on TKT-381920 within 24 hours, and as an apology for the delay I've added ₹100 to your ShopNest Wallet.
+Customer: Thanks, that helps a little.

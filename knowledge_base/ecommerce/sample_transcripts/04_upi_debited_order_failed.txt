@@ -1,0 +1,11 @@
+Customer: Money got debited from my UPI but the app says payment failed. ₹18,999 for a phone!
+Agent: Hello Rahul, I'm sorry for the worry. Can you share the UPI transaction reference and the time of payment?
+Customer: UTR 412398765432, today 11:20 AM. No order in my orders list.
+Agent: Thank you. I can see the payment attempt did not create an order. In such cases the amount is automatically reversed to your account within 48 hours.
+Customer: 48 hours? That's a lot of money yaar.
+Agent: I completely understand. The reversal is automatic and you don't need to do anything. If it isn't back within 48 hours, I'll raise a payment-reconciliation ticket, which is resolved within 5 business days.
+Customer: Can you raise the ticket now itself?
+Agent: The bank needs the 48-hour window first, but I've noted your UTR on your account so the next agent sees everything. I can also help you place the order again with a different payment method if you need the phone urgently.
+Customer: No, I'll wait for the money first.
+Agent: That's understandable, Rahul. You'll get an SMS when the reversal is processed. Is there anything else I can help with?
+Customer: No, thanks.

@@ -1,0 +1,12 @@
+Customer: This is the FOURTH time I'm contacting you about my damaged TV. Order SN-9902314. Nobody is helping.
+Agent: Hi Suresh, I'm truly sorry. Let me look at the full history of SN-9902314.
+Customer: The TV screen was cracked on delivery. I sent the unboxing video the same day. That was 3 weeks ago.
+Agent: I can see your report was made within 48 hours with the video, so you're eligible for a free replacement or a full refund.
+Customer: Then why hasn't anything happened? ₹42,000 and I have nothing. I am going to the consumer forum.
+Agent: I understand your frustration, and you deserve a resolution. Because of the order value and the repeated contacts, I'm escalating this to our Grievance Officer right now.
+Customer: Escalating again? Every time you say that.
+Agent: This time it's ticket TKT-770245 with the Grievance Officer, who responds within 72 hours. I've also recorded your preference so it isn't asked again.
+Customer: I want a full refund, not another replacement.
+Agent: Noted: a full refund to your original payment method. The Grievance Officer will confirm it and the timeline on TKT-770245.
+Customer: If I don't hear back in 72 hours I'm filing the complaint.
+Agent: That's understood, Suresh. I'm sorry this has taken so long.

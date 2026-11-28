@@ -1,0 +1,11 @@
+Customer: I returned a kurta 10 days ago and still no refund. Order SN-7731024.
+Agent: Hello Ankit, I'm sorry for the wait. Let me check the return for SN-7731024.
+Customer: The pickup happened on the 2nd. Your app says refund initiated but nothing in my account.
+Agent: I can see the pickup and quality check were completed and the refund was initiated to your credit card.
+Customer: So where is my money?
+Agent: Card and net banking refunds take 5–7 business days after initiation. Yours was initiated 4 business days ago, so it should reflect within the next 3 business days.
+Customer: This is the second time I'm asking. Last time also they said the same thing.
+Agent: I understand how frustrating that is. I'm sharing the refund reference number so your bank can trace it, and I've raised ticket TKT-552301 so Tier 2 tracks it with you.
+Customer: And if it doesn't come in 3 days?
+Agent: If it hasn't reflected by then, Tier 2 will contact you within 24 hours with the bank confirmation. You won't need to chase us again.
+Customer: Okay, I'll wait 3 more days.

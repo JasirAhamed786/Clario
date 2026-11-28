@@ -27,6 +27,8 @@ from app.services.rag import rag_service
 
 router = APIRouter(tags=["knowledge"])
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
 
 class KnowledgeQueryRequest(BaseModel):
     query: str
@@ -79,7 +81,9 @@ def upload_knowledge(
     if suffix not in [".pdf", ".txt", ".md"]:
         raise HTTPException(status_code=400, detail="Only PDF, .txt, and .md files are supported")
 
-    raw_bytes = file.file.read()
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File too large: the limit is 10 MB")
     try:
         text = rag_service.extract_text_from_bytes(raw_bytes, suffix=suffix)
     except Exception as e:
@@ -99,14 +103,16 @@ def upload_knowledge(
     )
 
     now = dt.datetime.utcnow()
-    mongo.knowledge_docs.insert_one(
+    # Re-uploading a file replaces its chunks (see store_in_chroma), so keep
+    # one knowledge_docs record per filename as well.
+    mongo.knowledge_docs.update_one(
+        {"filename": filename},
         {
-            "_id": str(uuid4()),
-            "filename": filename,
-            "upload_date": now,
-            "chunk_count": chunk_count,
-            "persona": persona,
-        }
+            "$set": {"filename": filename, "upload_date": now, "chunk_count": chunk_count,
+                     "persona": persona, "source": "upload"},
+            "$setOnInsert": {"_id": str(uuid4())},
+        },
+        upsert=True,
     )
 
     stats = rag_service.get_collection_stats()
@@ -158,6 +164,37 @@ def query_knowledge(req: KnowledgeQueryRequest):
             for r in results
         ],
         total_chunks_in_collection=stats["total_chunks"],
+    )
+
+
+class KnowledgeDocument(BaseModel):
+    filename: str
+    chunk_count: int
+    upload_date: str
+    source: str | None = None
+
+
+class KnowledgeDocumentsResponse(BaseModel):
+    documents: list[KnowledgeDocument]
+    total_chunks_in_collection: int
+
+
+@router.get("/knowledge/documents", response_model=KnowledgeDocumentsResponse)
+def list_knowledge_documents():
+    """List every document in the knowledge base (ShopNest pack + uploads)."""
+    mongo.connect()
+    docs = mongo.knowledge_docs.find().sort("filename", 1)
+    out = []
+    for d in docs:
+        ud = d.get("upload_date")
+        out.append(KnowledgeDocument(
+            filename=d.get("filename", ""),
+            chunk_count=int(d.get("chunk_count", 0) or 0),
+            upload_date=ud.isoformat() if isinstance(ud, dt.datetime) else str(ud or ""),
+            source=d.get("source"),
+        ))
+    return KnowledgeDocumentsResponse(
+        documents=out, total_chunks_in_collection=rag_service.get_collection_stats()["total_chunks"],
     )
 
 
