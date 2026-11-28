@@ -234,7 +234,17 @@ export async function getSession(sessionId: string): Promise<SessionDetailRespon
 
 export interface SessionMessagesResponse {
   session_id: string
-  messages: Array<{ role: 'agent' | 'customer'; content: string; turn_index: number }>
+  messages: Array<{
+    role: 'agent' | 'customer'
+    content: string
+    turn_index: number
+    // Stored analysis for customer turns (absent on older sessions).
+    created_at?: string | null
+    intent_sentiment?: ConversationTurnResponse['intent_sentiment'] | null
+    knowledge?: ConversationTurnResponse['knowledge'] | null
+    coaching?: ConversationTurnResponse['coaching'] | null
+    escalation?: ConversationTurnResponse['escalation'] | null
+  }>
 }
 
 export async function getSessionMessages(sessionId: string): Promise<SessionMessagesResponse> {

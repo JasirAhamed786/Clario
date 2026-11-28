@@ -211,6 +211,14 @@ type SessionAction =
       productCategory?: string | null
       orderValue?: number | null
       paymentMethod?: string | null
+      // Restored analysis when reloading a persisted session.
+      restored?: {
+        intentSentiment: IntentSentimentResult | null
+        knowledge: KnowledgeResult | null
+        coaching: CoachingSuggestion | null
+        escalation: EscalationResult | null
+        escalationHistory: EscalationHistoryEntry[]
+      }
     }
   | { type: 'RESTORE_START' }
   | { type: 'RESTORE_DONE' }
@@ -289,6 +297,11 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
         productCategory: action.productCategory ?? null,
         orderValue: action.orderValue ?? null,
         paymentMethod: action.paymentMethod ?? null,
+        latestIntentSentiment: action.restored?.intentSentiment ?? null,
+        latestKnowledgeResults: action.restored?.knowledge ?? null,
+        latestCoachingSuggestion: action.restored?.coaching ?? null,
+        latestEscalation: action.restored?.escalation ?? null,
+        escalationHistory: action.restored?.escalationHistory ?? [],
         turnStatus: 'idle',
         // Next turn index = highest persisted turn + 1 (0 for an empty
         // session). In Simulator mode the opening customer message is turn 0,
@@ -905,7 +918,27 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
             role: m.role,
             content: m.content,
             turnIndex: m.turn_index,
+            createdAt: m.created_at ?? undefined,
+            intentSentiment: m.intent_sentiment ?? null,
+            knowledge: m.knowledge ?? null,
           }))
+
+          // Rebuild the insights panel + escalation queue from stored turns.
+          const analysed = history.messages.filter(m => m.role === 'customer' && (m.intent_sentiment || m.escalation))
+          const last = analysed[analysed.length - 1]
+          const restored = {
+            intentSentiment: last?.intent_sentiment ?? null,
+            knowledge: last?.knowledge ?? null,
+            coaching: mapCoaching(last?.coaching),
+            escalation: mapEscalation(last?.escalation),
+            escalationHistory: analysed
+              .filter(m => m.escalation)
+              .map(m => ({
+                turnIndex: m.turn_index,
+                escalation: mapEscalation(m.escalation)!,
+                timestamp: m.created_at || new Date().toISOString(),
+              })),
+          }
 
           // Only a brand-new Simulator session needs an opening message
           // generated (the backend call is idempotent for turn 0 anyway).
@@ -941,6 +974,7 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
             productCategory: sessionDetail.product_category ?? null,
             orderValue: sessionDetail.order_value ?? null,
             paymentMethod: sessionDetail.payment_method ?? null,
+            restored,
           })
           storeActiveSession(sessionDetail.session_id)
         } catch (err) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertOctagon,
   AlertTriangle,
@@ -51,6 +51,17 @@ export default function LiveConsole() {
 
   const pending = s.turnStatus === 'pending'
   const mode = s.sessionMode
+
+  // Deep link: /console?session=<id> opens that session (e.g. from a report).
+  const [params, setParams] = useSearchParams()
+  const linkedSession = params.get('session')
+  useEffect(() => {
+    if (!linkedSession || s.restoring || linkedSession === s.sessionId) return
+    s.loadExistingSession(linkedSession)
+      .catch((e) => toast.error('Could not open that session', e instanceof Error ? e.message : undefined))
+      .finally(() => setParams({}, { replace: true }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedSession, s.restoring])
 
   useEffect(() => {
     const el = scrollRef.current
