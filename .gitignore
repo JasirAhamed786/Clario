@@ -17,3 +17,9 @@ backend/app/chroma_db/
 # Ignore private environment variables
 .env
 backend/.env
+# Python bytecode anywhere
+__pycache__/
+*.pyc
+
+# Local Chroma vector store (rebuilt by scripts/seed_ecommerce_kb.py)
+backend/chroma_data/
