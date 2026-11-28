@@ -15,6 +15,7 @@ import {
   conversationTurn,
   uploadReplayTranscript as apiUploadReplayTranscript,
   replayNext,
+  replayStatus,
   SIMULATOR_TURN_TIMEOUT_MS,
   type CreateSessionModeBackend,
   type SessionDetailResponse,
@@ -262,7 +263,7 @@ type SessionAction =
       }
     }
   // ── Milestone 3: Replay mode — transcript loaded / stepped through ──
-  | { type: 'REPLAY_LOADED'; total: number }
+  | { type: 'REPLAY_LOADED'; total: number; position?: number }
   | {
       type: 'REPLAY_STEP_SUCCESS'
       payload: {
@@ -516,8 +517,8 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
       return {
         ...state,
         replayTotal: action.total,
-        replayPosition: 0,
-        replayDone: false,
+        replayPosition: action.position ?? 0,
+        replayDone: action.total > 0 && (action.position ?? 0) >= action.total,
         turnStatus: 'idle',
         lastError: null,
       }
@@ -977,6 +978,16 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
             restored,
           })
           storeActiveSession(sessionDetail.session_id)
+
+          // Replay: restore step-through progress (404 = no transcript yet).
+          if (sessionDetail.mode === 'Replay') {
+            try {
+              const st = await replayStatus(sessionDetail.session_id)
+              dispatch({ type: 'REPLAY_LOADED', total: st.total_turns, position: st.position })
+            } catch {
+              /* no transcript uploaded yet */
+            }
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed to load existing session'
           throw new Error(msg)

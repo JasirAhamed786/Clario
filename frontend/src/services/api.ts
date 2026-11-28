@@ -285,6 +285,12 @@ export async function uploadReplayTranscript(sessionId: string, file: File): Pro
   return postForm<ReplayUploadResponse>('/api/replay/upload', formData)
 }
 
+export async function replayStatus(
+  sessionId: string,
+): Promise<{ session_id: string; total_turns: number; position: number; done: boolean }> {
+  return request(`/api/replay/status/${sessionId}`)
+}
+
 export async function replayNext(sessionId: string): Promise<ReplayNextResponse> {
   const formData = new FormData()
   formData.append('session_id', sessionId)

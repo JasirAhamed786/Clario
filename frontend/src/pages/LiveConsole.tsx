@@ -235,7 +235,7 @@ export default function LiveConsole() {
                 }
               />
             ) : (
-              s.messages.map((m, i) => <Bubble key={m.tempId ?? `${m.role}-${m.turnIndex}-${i}`} m={m} intentLabels={intentLabels} />)
+              s.messages.map((m, i) => <Bubble key={m.tempId ?? `${m.role}-${m.turnIndex}-${i}`} m={m} intentLabels={intentLabels} self={mode === 'Simulator'} />)
             )}
             {pending && (
               <div className="flex items-center gap-3" aria-label="Analysing">
@@ -468,7 +468,7 @@ export default function LiveConsole() {
   )
 }
 
-function Bubble({ m, intentLabels }: { m: ChatMessage; intentLabels?: Record<string, string> }) {
+function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Record<string, string>; self: boolean }) {
   const isAgent = m.role === 'agent'
   return (
     <div className={cn('flex gap-3', isAgent && 'flex-row-reverse')}>
@@ -479,7 +479,7 @@ function Bubble({ m, intentLabels }: { m: ChatMessage; intentLabels?: Record<str
         )}
         aria-hidden
       >
-        {isAgent ? 'You' : 'C'}
+        {isAgent ? (self ? 'You' : 'A') : 'C'}
       </span>
       <div className={cn('max-w-[78%]', isAgent && 'items-end text-right')}>
         <div

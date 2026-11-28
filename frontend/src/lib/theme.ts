@@ -8,19 +8,27 @@ function initialTheme(): Theme {
   return 'light'
 }
 
-/** Class-strategy dark mode; the choice is a per-viewer convenience in localStorage. */
+/**
+ * Class-strategy dark mode. Follows the OS preference until the viewer picks a
+ * theme with the toggle; only that explicit choice is saved (localStorage).
+ */
 export function useTheme(): [Theme, () => void] {
   const [theme, setTheme] = useState<Theme>(initialTheme)
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
-    try {
-      localStorage.setItem(KEY, theme)
-    } catch {
-      /* storage unavailable: theme just won't persist */
-    }
   }, [theme])
 
-  const toggle = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), [])
+  const toggle = useCallback(() => {
+    setTheme((t) => {
+      const next: Theme = t === 'dark' ? 'light' : 'dark'
+      try {
+        localStorage.setItem(KEY, next)
+      } catch {
+        /* storage unavailable: choice just won't persist */
+      }
+      return next
+    })
+  }, [])
   return [theme, toggle]
 }

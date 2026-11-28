@@ -16,6 +16,8 @@ import { Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton,
 import { getAnalyticsDashboard, type AnalyticsData } from '../services/api'
 
 const axis = { fill: 'rgb(var(--c-ink-subtle))', fontSize: 12 }
+// Long category labels are truncated on the axis; the tooltip shows them in full.
+const short = (n: number) => (v: string) => (typeof v === 'string' && v.length > n ? `${v.slice(0, n - 1)}…` : v)
 const tooltipStyle = {
   background: 'rgb(var(--c-surface-raised))',
   border: '1px solid rgb(var(--c-line))',
@@ -90,7 +92,7 @@ export default function Analytics() {
           <BarChart data={intents} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 24 }}>
             <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={axis} />
-            <YAxis type="category" dataKey="intent" width={130} tick={axis} />
+            <YAxis type="category" dataKey="intent" width={140} tick={axis} tickFormatter={short(20)} interval={0} />
             <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgb(var(--c-surface-muted))' }} />
             <Bar dataKey="count" name="Messages" fill="rgb(var(--c-primary))" radius={[0, 4, 4, 0]} />
           </BarChart>
@@ -112,7 +114,7 @@ export default function Analytics() {
           <BarChart data={triggers} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 24 }}>
             <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={axis} />
-            <YAxis type="category" dataKey="trigger" width={170} tick={axis} />
+            <YAxis type="category" dataKey="trigger" width={190} tick={axis} tickFormatter={short(28)} interval={0} />
             <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgb(var(--c-surface-muted))' }} />
             <Bar dataKey="count" name="Reports" fill="rgb(var(--c-danger))" radius={[0, 4, 4, 0]} />
           </BarChart>
