@@ -1,21 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { FileText, CheckCircle, TrendingUp, AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react'
+import { FileText, CheckCircle, TrendingUp, AlertTriangle, ArrowRight, RefreshCw, X } from 'lucide-react'
 import { useSession } from '../context/SessionContext'
-
-interface ReportDoc {
-  _id: string
-  session_id: string
-  mode: string
-  product_context: string
-  scenario: string
-  interaction_summary: string
-  resolution_quality_score: number
-  sentiment_journey: Array<{ turn: number; customer_sentiment: string; score: number; summary: string }>
-  coaching_recommendations: string[]
-  escalation_triggers: string[]
-  knowledge_gaps: string[]
-  created_at: string
-}
+import { getReports, generateReport, type ReportDoc } from '../services/api'
 
 export default function ReportsPlaceholder() {
   const { sessionId: currentSessionId } = useSession()
@@ -24,20 +10,20 @@ export default function ReportsPlaceholder() {
   const [loading, setLoading] = useState<boolean>(true)
   const [generating, setGenerating] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
+  const [generateError, setGenerateError] = useState<string | null>(null)
 
-  const fetchReports = async () => {
+  const fetchReports = async (): Promise<ReportDoc[]> => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('http://localhost:8000/api/reports')
-      if (!res.ok) throw new Error('Failed to load reports')
-      const data = await res.json()
-      setReports(data.reports || [])
-      if (data.reports && data.reports.length > 0) {
-        setSelectedReport(data.reports[0])
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error fetching reports')
+      const data = await getReports()
+      const list = data.reports || []
+      setReports(list)
+      setSelectedReport((prev) => list.find((r) => r._id === prev?._id) ?? list[0] ?? null)
+      return list
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error fetching reports')
+      return []
     } finally {
       setLoading(false)
     }
@@ -50,16 +36,14 @@ export default function ReportsPlaceholder() {
   const handleGenerateCurrent = async () => {
     if (!currentSessionId) return
     setGenerating(true)
+    setGenerateError(null)
     try {
-      const res = await fetch(`http://localhost:8000/api/reports/generate/${currentSessionId}`, {
-        method: 'POST',
-      })
-      if (!res.ok) throw new Error('Failed to generate report for current session')
-      const newReport = await res.json()
-      await fetchReports()
-      setSelectedReport(newReport)
-    } catch (err: any) {
-      alert(err.message || 'Report generation failed')
+      const newReport = await generateReport(currentSessionId)
+      const list = await fetchReports()
+      // The generate response's _id is the session id; select the stored doc by session.
+      setSelectedReport(list.find((r) => r.session_id === newReport.session_id) ?? newReport)
+    } catch (err) {
+      setGenerateError(err instanceof Error ? err.message : 'Report generation failed')
     } finally {
       setGenerating(false)
     }
@@ -94,9 +78,34 @@ export default function ReportsPlaceholder() {
         </div>
       </div>
 
+      {generateError && (
+        <div className="mb-6 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+          <div className="flex-1">
+            <div className="font-semibold">Report generation failed</div>
+            <div className="mt-0.5 break-words">{generateError}</div>
+          </div>
+          <button onClick={() => setGenerateError(null)} aria-label="Dismiss" className="text-red-500 hover:text-red-700">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center p-16">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#0E2B6C]" />
+        </div>
+      ) : error ? (
+        <div className="rounded-2xl border border-red-200 bg-white p-12 text-center shadow-sm">
+          <AlertTriangle className="mx-auto h-12 w-12 text-red-500 mb-3" />
+          <h3 className="text-base font-semibold text-slate-800">Couldn't load reports</h3>
+          <p className="text-sm text-red-700 mt-1 break-words">{error}</p>
+          <button
+            onClick={() => fetchReports()}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg brand-grad px-4 py-2 text-sm font-medium text-white shadow-sm hover:opacity-95"
+          >
+            <RefreshCw className="w-4 h-4" /> Retry
+          </button>
         </div>
       ) : reports.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">

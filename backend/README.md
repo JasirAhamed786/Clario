@@ -22,7 +22,7 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 ## Test (quick)
-- POST /api/health
+- GET /api/health
 - POST /api/sessions
 - POST /api/knowledge/upload
 - POST /api/knowledge/query

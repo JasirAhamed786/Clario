@@ -13,6 +13,7 @@ import {
   conversationTurn,
   uploadReplayTranscript as apiUploadReplayTranscript,
   replayNext,
+  SIMULATOR_TURN_TIMEOUT_MS,
   type CreateSessionModeBackend,
   type SessionDetailResponse,
 } from '../services/api'
@@ -95,6 +96,9 @@ export interface EscalationHistoryEntry {
   turnIndex: number
   escalation: EscalationResult
   timestamp: string
+  // True for low-risk filler entries added when the backend returned no
+  // escalation result — excluded from alert counts and the queue.
+  placeholder?: boolean
 }
 
 interface SessionState {
@@ -124,6 +128,9 @@ interface SessionState {
   replayTotal: number
   replayPosition: number
   replayDone: boolean
+  // Real error message from the last failed turn / replay step (shown in the
+  // Live Console error banner). Cleared on the next successful action.
+  lastError: string | null
 }
 
 const INITIAL_STATE: SessionState = {
@@ -145,6 +152,7 @@ const INITIAL_STATE: SessionState = {
   replayTotal: 0,
   replayPosition: 0,
   replayDone: false,
+  lastError: null,
 }
 
 // ─── Actions ──────────────────────────────────────────────────────
@@ -260,7 +268,7 @@ case 'AGENT_MESSAGE_SENT':
       }
 
     case 'TURN_PENDING':
-      return { ...state, turnStatus: 'pending' }
+      return { ...state, turnStatus: 'pending', lastError: null }
 
     case 'TURN_SUCCESS': {
       const {
@@ -340,6 +348,7 @@ case 'AGENT_MESSAGE_SENT':
               score: 0,
             },
             timestamp: new Date().toISOString(),
+            placeholder: true,
           }
 
       return {
@@ -373,7 +382,7 @@ case 'AGENT_MESSAGE_SENT':
               : m
           )
         : state.messages
-      return { ...state, messages, turnStatus: 'error' }
+      return { ...state, messages, turnStatus: 'error', lastError: action.message }
     }
 
     case 'MANUAL_TURN_SUCCESS': {
@@ -413,6 +422,7 @@ case 'AGENT_MESSAGE_SENT':
               score: 0,
             },
             timestamp: new Date().toISOString(),
+            placeholder: true,
           }
 
       return {
@@ -434,6 +444,8 @@ case 'AGENT_MESSAGE_SENT':
         replayTotal: action.total,
         replayPosition: 0,
         replayDone: false,
+        turnStatus: 'idle',
+        lastError: null,
       }
 
     case 'REPLAY_STEP_SUCCESS': {
@@ -493,7 +505,7 @@ case 'AGENT_MESSAGE_SENT':
     }
 
     case 'REPLAY_ERROR':
-      return { ...state, turnStatus: 'error' }
+      return { ...state, turnStatus: 'error', lastError: action.message }
 
     case 'SESSION_ENDED':
       return { ...INITIAL_STATE }
@@ -653,44 +665,29 @@ const trimmed = message.trim()
         // block the agent's own message from appearing (that's optimistic above).
         dispatch({ type: 'TURN_PENDING' })
 
-        // Safety timeout: if the backend /conversation/turn request hangs (e.g. a
-        // slow LLM call or a stalled pipeline), we must NOT leave turnStatus in
-        // "pending" forever — that disables the reply input (can't type/send),
-        // which is exactly the reported freeze after a couple of turns. We race
-        // the request against a generous 120s timer; whichever settles first wins.
-        // On timeout we dispatch TURN_ERROR so the input reliably re-enables.
-        let timeoutId: ReturnType<typeof setTimeout> | undefined
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => {
-            reject(new Error('Turn timed out after 120s — the backend did not respond. Please try again.'))
-          }, 120_000)
-        })
-
+        // Simulator turns run the full pipeline plus the simulator LLM call, so
+        // they get the longer 120s timeout (aborted via AbortController in
+        // api.ts). On timeout TURN_ERROR fires and the input re-enables.
         try {
-          const reqPromise = conversationTurn({
-            session_id: state.sessionId,
-            mode: state.sessionMode ?? 'Simulator',
-            product_context: state.productContext,
-            scenario: state.scenario,
-            persona: state.persona,
-            user_message: trimmed,
-            turn_index: state.turnCount,
-          })
-
-          // If the timeout wins the race, the underlying request may still be
-          // in-flight. Swallow its eventual rejection so it doesn't surface as an
-          // unhandled promise rejection (the timeout already handled the error UI).
-          reqPromise.catch(() => {
-            /* intentionally ignored — the 30s timeout already handled this turn */
-          })
-
-          const res = await Promise.race([reqPromise, timeoutPromise])
-          if (timeoutId) clearTimeout(timeoutId)
+          const res = await conversationTurn(
+            {
+              session_id: state.sessionId,
+              mode: state.sessionMode ?? 'Simulator',
+              product_context: state.productContext,
+              scenario: state.scenario,
+              persona: state.persona,
+              user_message: trimmed,
+              turn_index: state.turnCount,
+            },
+            SIMULATOR_TURN_TIMEOUT_MS,
+          )
 
           const customerSim = res.customer_simulation ?? {}
           const customerMessage = customerSim.customer_message ?? ''
+          // res.turn_index is the AGENT's turn (N); the simulated customer
+          // reply is N + 1 and is reported in customer_simulation.turn_index.
           const customerTurnIndex =
-            res.turn_index ?? customerSim.turn_index ?? state.turnCount + 1
+            customerSim.turn_index ?? state.turnCount + 1
 
           dispatch({
             type: 'TURN_SUCCESS',

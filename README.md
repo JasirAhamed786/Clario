@@ -180,7 +180,7 @@ Run the server:
 uvicorn app.main:app --reload --port 8000
 ```
 
-The API will be available at `http://127.0.0.1:8000` — health check at `/api/health`.
+The API will be available at `http://localhost:8000` — health check at `GET /api/health`.
 
 ### Frontend Setup
 
@@ -191,6 +191,18 @@ npm run dev -- --port 5173
 ```
 
 The app will be available at `http://localhost:5173`.
+
+#### Frontend environment
+
+The frontend reads the backend URL from `VITE_API_BASE_URL` (default `http://localhost:8000`).
+To override it, copy `frontend/.env.example` to `frontend/.env`:
+
+```bash
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+Use `localhost` rather than `127.0.0.1`, and open the app at `http://localhost:5173`: the backend's
+CORS only allows `FRONTEND_ORIGIN` (default `http://localhost:5173`). Restart `npm run dev` after changing `.env`.
 
 ---
 

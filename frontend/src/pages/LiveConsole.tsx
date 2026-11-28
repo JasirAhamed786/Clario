@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Send } from 'lucide-react'
+import { Send, AlertTriangle, X } from 'lucide-react'
 import {
   type CreateSessionModeBackend,
 } from '../services/api'
@@ -36,6 +36,9 @@ export default function LiveConsole() {
     latestIntentSentiment,
     latestKnowledgeResults,
     latestCoachingSuggestion,
+    latestEscalation,
+    escalationHistory,
+    lastError,
     turnStatus,
     replayTotal,
     replayPosition,
@@ -63,6 +66,19 @@ export default function LiveConsole() {
 
   // Existing session loading
   const [existingSessionId, setExistingSessionId] = useState('')
+
+  // ── Escalation alert banner ──
+  // Keyed by the turn of the latest real escalation result: dismissing hides
+  // it for that turn only; a result for a later turn shows it again.
+  const latestEscalationTurn =
+    [...escalationHistory].reverse().find((e) => !e.placeholder)?.turnIndex ?? null
+  const [dismissedEscalationTurn, setDismissedEscalationTurn] = useState<number | null>(null)
+  const escalationLevel = (latestEscalation?.risk_level ?? 'low').toLowerCase()
+  const showEscalationBanner =
+    !!latestEscalation &&
+    (latestEscalation.alert_triggered || escalationLevel === 'high') &&
+    latestEscalationTurn !== dismissedEscalationTurn
+  const escalationIsHigh = escalationLevel === 'high'
 
   // Reply input box (page-local, deliberately not in context).
   // Doubles as the Manual-mode "paste customer message" box.
@@ -521,8 +537,8 @@ className="w-full inline-flex items-center justify-center rounded-lg brand-grad 
               </div>
               <div>
                 <h4 className="text-sm font-semibold text-[#F04438]">This turn failed to process</h4>
-                <p className="text-sm text-[#F04438]/90 mt-1 leading-relaxed">
-                  The conversation could not be analyzed. Please try again.
+                <p className="text-sm text-[#F04438]/90 mt-1 leading-relaxed break-words">
+                  {lastError || 'The conversation could not be analyzed. Please try again.'}
                 </p>
               </div>
             </div>
@@ -556,6 +572,45 @@ className="w-full inline-flex items-center justify-center rounded-lg brand-grad 
                   </span>
                 )}
               </div>
+
+              {/* ── Escalation alert banner (dismissible per turn) ── */}
+              {showEscalationBanner && latestEscalation && (
+                <div
+                  role="alert"
+                  className={`shrink-0 border-b border-l-4 px-5 py-3 flex items-start gap-3 fade-in-up ${
+                    escalationIsHigh
+                      ? 'bg-[#FDEBEA] border-[#F6B5B0] border-l-[#F04438] text-[#B42318]'
+                      : 'bg-[#FEF3E2] border-[#FAD9A8] border-l-[#F79009] text-[#B26A00]'
+                  }`}
+                >
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap text-sm font-semibold">
+                      <span>Escalation risk: <span className="capitalize">{escalationLevel}</span></span>
+                      <span className="font-mono text-xs rounded-full bg-white/70 border border-current px-2 py-0.5">
+                        {Math.round(latestEscalation.escalation_risk ?? 0)}/100
+                      </span>
+                    </div>
+                    {latestEscalation.recommended_action && (
+                      <p className="text-xs mt-1 leading-relaxed">
+                        <span className="font-semibold">Recommended: </span>
+                        {latestEscalation.recommended_action}
+                      </p>
+                    )}
+                    {latestEscalation.reasoning?.[0] && (
+                      <p className="text-xs mt-0.5 opacity-90 leading-relaxed">{latestEscalation.reasoning[0]}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedEscalationTurn(latestEscalationTurn)}
+                    aria-label="Dismiss escalation alert"
+                    className="shrink-0 rounded p-0.5 hover:bg-white/60"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
 
 {/* Scrollable Messages Area */}
 <div

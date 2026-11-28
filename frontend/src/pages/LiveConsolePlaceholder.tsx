@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import ComingSoonBase from './ComingSoonBase'
+import { API_BASE } from '../services/api'
 
 type Turn = {
   customer_message: string
@@ -15,7 +16,7 @@ export default function LiveConsolePlaceholder() {
     // Mock wiring: try to call backend turn endpoint; if unavailable, fall back to inline mock.
     async function run() {
       try {
-        const res = await fetch('http://127.0.0.1:8000/api/conversation/turn', {
+        const res = await fetch(`${API_BASE}/api/conversation/turn`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

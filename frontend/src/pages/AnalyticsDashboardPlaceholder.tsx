@@ -1,30 +1,32 @@
 import React, { useEffect, useState } from 'react'
-import { BarChart3, Users, Award, ShieldAlert, BookOpen } from 'lucide-react'
-
-interface AnalyticsData {
-  summary: {
-    total_sessions: number
-    completed_reports: number
-    total_messages: number
-    avg_resolution_score: number
-  }
-  intent_distribution: Array<{ intent: string; count: number }>
-  frustration_trend: Array<{ session_id: string; average_frustration: number; resolution_score: number }>
-  top_escalation_triggers: string[]
-  identified_knowledge_gaps: string[]
-}
+import { BarChart3, Users, Award, ShieldAlert, BookOpen, AlertTriangle, RefreshCw } from 'lucide-react'
+import { getAnalyticsDashboard, type AnalyticsData } from '../services/api'
 
 export default function AnalyticsDashboardPlaceholder() {
   const [data, setData] = useState<AnalyticsData | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const json = await getAnalyticsDashboard()
+      // Guard against unexpected shapes so rendering can never crash.
+      setData(json && typeof json === 'object' && json.summary ? json : null)
+    } catch (err) {
+      setData(null)
+      setError(err instanceof Error ? err.message : 'Failed to load analytics')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   useEffect(() => {
-    fetch('http://localhost:8000/api/analytics/dashboard')
-      .then((res) => res.json())
-      .then((json) => setData(json))
-      .catch((err) => console.error('Error fetching analytics:', err))
-      .finally(() => setLoading(false))
+    load()
   }, [])
+
+  const isEmpty = !data || (data.summary?.total_sessions ?? 0) === 0
 
   return (
     <div className="flex flex-col min-h-0 h-full max-w-[1600px] mx-auto w-full pb-12">
@@ -44,6 +46,24 @@ export default function AnalyticsDashboardPlaceholder() {
       {loading ? (
         <div className="flex items-center justify-center p-16">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#0E2B6C]" />
+        </div>
+      ) : error ? (
+        <div className="rounded-2xl border border-red-200 bg-white p-12 text-center shadow-sm">
+          <AlertTriangle className="mx-auto h-12 w-12 text-red-500 mb-3" />
+          <h3 className="text-base font-semibold text-slate-800">Couldn't load analytics</h3>
+          <p className="text-sm text-red-700 mt-1 break-words">{error}</p>
+          <button
+            onClick={load}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg brand-grad px-4 py-2 text-sm font-medium text-white shadow-sm hover:opacity-95"
+          >
+            <RefreshCw className="w-4 h-4" /> Retry
+          </button>
+        </div>
+      ) : isEmpty ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+          <BarChart3 className="mx-auto h-12 w-12 text-slate-400 mb-3" />
+          <h3 className="text-base font-semibold text-slate-800">No analytics yet</h3>
+          <p className="text-sm text-slate-500 mt-1">Run a session and generate a report to populate the dashboard.</p>
         </div>
       ) : (
         <div className="space-y-6">

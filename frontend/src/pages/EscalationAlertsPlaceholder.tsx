@@ -33,6 +33,14 @@ export default function EscalationAlertsPlaceholder() {
   const riskLevel = latestEscalation?.risk_level ?? 'low'
   const alertTriggered = latestEscalation?.alert_triggered ?? false
 
+  // Ignore low-risk filler entries (no backend escalation result) entirely.
+  const realHistory = escalationHistory.filter((e) => !e.placeholder)
+  // Newest first: the queue shows the 3 most recent analyzed turns.
+  const recentHistory = realHistory.slice(-3).reverse()
+  const alertCount = realHistory.filter(
+    (e) => e.escalation.alert_triggered || e.escalation.risk_level === 'high' || e.escalation.risk_level === 'medium',
+  ).length
+
 return (
 <section className="gradient-surface p-8 max-w-7xl mx-auto w-full">
       {/* ── Dark hero header band ── */}
@@ -106,7 +114,7 @@ return (
                     )}
                   </div>
                   <p className="text-sm opacity-90 mt-0.5">
-                    Session <span className="font-mono">{sessionId ? sessionId.slice(0, 8) : ''}</span>... — {escalationHistory.length} turn(s) analyzed
+                    Session <span className="font-mono">{sessionId ? sessionId.slice(0, 8) : ''}</span>... — {realHistory.length} turn(s) analyzed
                   </p>
                 </div>
                 <div className="shrink-0 flex items-center gap-2">
@@ -133,7 +141,7 @@ return (
                     <div className="text-xs text-[#667085] mt-0.5">Latest turn and recent escalation history</div>
                   </div>
                   <span className="text-[10px] font-medium uppercase tracking-wider text-[#667085] bg-[#F2F4F7] px-2.5 py-1 rounded-full">
-                    {escalationHistory.length} turn(s)
+                    {alertCount} alert(s)
                   </span>
                 </div>
 
@@ -161,8 +169,8 @@ return (
                     </div>
                   )}
 
-                  {escalationHistory.slice(0, 3).map((entry, idx) => (
-                    <div key={idx} className="rounded-lg bg-white border border-[#E4E7EC] p-4">
+                  {recentHistory.map((entry) => (
+                    <div key={`${entry.turnIndex}-${entry.timestamp}`} className="rounded-lg bg-white border border-[#E4E7EC] p-4">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[11px] font-medium uppercase tracking-wider text-[#98A2B3]">{`Turn ${entry.turnIndex}`}</span>
                         <span className={`text-[10px] font-medium px-2 py-1 rounded-full border ${RISK_STYLES[entry.escalation.risk_level] ?? RISK_STYLES.low}`}>
