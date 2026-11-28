@@ -61,7 +61,18 @@ export function Tabs<T extends string>({
 
 /* ─── Tooltip ────────────────────────────────────────────────────── */
 
-export function Tooltip({ content, children, side = 'top' }: { content: string; children: React.ReactElement; side?: 'top' | 'right' | 'bottom' }) {
+export function Tooltip({
+  content,
+  children,
+  side = 'top',
+  wrap = false,
+}: {
+  content: string
+  children: React.ReactElement
+  side?: 'top' | 'right' | 'bottom'
+  /** Allow long content to wrap (e.g. full scenario names). */
+  wrap?: boolean
+}) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const pos = {
@@ -83,7 +94,8 @@ export function Tooltip({ content, children, side = 'top' }: { content: string; 
           id={id}
           role="tooltip"
           className={cn(
-            'pointer-events-none absolute z-50 whitespace-nowrap rounded-md bg-ink px-2 py-1 text-xs font-medium text-canvas shadow-raised',
+            'pointer-events-none absolute z-50 rounded-md bg-ink px-2 py-1 text-xs font-medium text-canvas shadow-raised',
+            wrap ? 'w-max max-w-xs whitespace-normal' : 'whitespace-nowrap',
             pos,
           )}
         >
@@ -176,6 +188,152 @@ export function Modal({
       </div>
     </div>,
     document.body,
+  )
+}
+
+/* ─── Focus trap shared by Modal-like overlays ───────────────────── */
+
+function useDialogFocus(open: boolean, panel: React.RefObject<HTMLElement>, onClose: () => void) {
+  useEffect(() => {
+    if (!open) return
+    const prev = document.activeElement as HTMLElement | null
+    const focusables = () =>
+      Array.from(
+        panel.current?.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])') ?? [],
+      ).filter((el) => !el.hasAttribute('disabled'))
+    focusables()[0]?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      if (e.key === 'Tab') {
+        const els = focusables()
+        if (!els.length) return
+        const first = els[0]
+        const last = els[els.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      prev?.focus()
+    }
+  }, [open, onClose, panel])
+}
+
+/* ─── Drawer (right side sheet) ──────────────────────────────────── */
+
+export function Drawer({
+  open,
+  onClose,
+  title,
+  description,
+  icon,
+  children,
+}: {
+  open: boolean
+  onClose: () => void
+  title: string
+  description?: React.ReactNode
+  icon?: React.ReactNode
+  children?: React.ReactNode
+}) {
+  const titleId = useId()
+  const panel = useRef<HTMLDivElement>(null)
+  useDialogFocus(open, panel, onClose)
+  if (!open) return null
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]" onClick={onClose} aria-hidden />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative flex h-full w-full max-w-lg animate-slide-in flex-col border-l border-line bg-surface-raised shadow-overlay"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-5">
+          <div className="flex items-start gap-3">
+            {icon}
+            <div>
+              <h2 id={titleId} className="text-lg font-semibold text-ink">
+                {title}
+              </h2>
+              {description && <p className="mt-0.5 text-sm text-ink-muted">{description}</p>}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close panel"
+            className="rounded-md p-1 text-ink-subtle hover:bg-surface-muted hover:text-ink"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/* ─── Popover (anchored, click-outside to close) ─────────────────── */
+
+export function Popover({
+  trigger,
+  label,
+  children,
+  align = 'end',
+}: {
+  /** Renders the trigger button; receives open state and props to spread. */
+  trigger: (p: { open: boolean; props: React.ButtonHTMLAttributes<HTMLButtonElement> }) => React.ReactNode
+  label: string
+  children: React.ReactNode | ((close: () => void) => React.ReactNode)
+  align?: 'start' | 'end'
+}) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const wrap = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const close = () => setOpen(false)
+  return (
+    <div ref={wrap} className="relative">
+      {trigger({
+        open,
+        props: { 'aria-expanded': open, 'aria-controls': id, 'aria-haspopup': 'dialog', onClick: () => setOpen((o) => !o) },
+      })}
+      {open && (
+        <div
+          id={id}
+          role="dialog"
+          aria-label={label}
+          className={cn(
+            'absolute top-full z-50 mt-2 w-72 animate-fade-in rounded-xl border border-line bg-surface-raised p-4 shadow-overlay',
+            align === 'end' ? 'right-0' : 'left-0',
+          )}
+        >
+          {typeof children === 'function' ? children(close) : children}
+        </div>
+      )}
+    </div>
   )
 }
 

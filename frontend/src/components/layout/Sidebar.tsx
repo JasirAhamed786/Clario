@@ -11,10 +11,11 @@ import {
   MessagesSquare,
   PlusCircle,
   ShieldAlert,
+  ShoppingBag,
   Sparkles,
 } from 'lucide-react'
 import { cn, Tooltip } from '../ui'
-import { useBrand } from '../../context/DomainContext'
+import { useDomain } from '../../context/DomainContext'
 
 const GROUPS: Array<{ label: string; items: Array<{ to: string; label: string; icon: React.ElementType }> }> = [
   {
@@ -44,7 +45,9 @@ const GROUPS: Array<{ label: string; items: Array<{ to: string; label: string; i
 const KEY = 'clario-sidebar-collapsed'
 
 export default function Sidebar() {
-  const brand = useBrand()
+  const { domain } = useDomain()
+  const brand = domain?.company_profile.brand ?? 'ShopNest'
+  const plan = domain?.company_profile.membership.name
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(KEY) === '1'
@@ -62,16 +65,25 @@ export default function Sidebar() {
 
   const linkCls = ({ isActive }: { isActive: boolean }) =>
     cn(
-      'group flex h-9 items-center gap-3 rounded-lg px-2.5 text-sm font-medium transition-colors',
-      isActive ? 'bg-primary-soft text-primary-text' : 'text-ink-muted hover:bg-surface-muted hover:text-ink',
+      'group relative flex h-9 items-center gap-3 rounded-full px-3 text-sm font-medium transition-colors',
+      isActive
+        ? 'bg-sidebar-active text-sidebar-text shadow-[inset_0_0_0_1px_rgb(var(--c-sidebar-border))]'
+        : 'text-sidebar-muted hover:bg-sidebar-active/60 hover:text-sidebar-text',
       collapsed && 'justify-center px-0',
     )
 
   const renderLink = (to: string, label: string, Icon: React.ElementType, end = false) => {
     const link = (
       <NavLink to={to} end={end} className={linkCls} aria-label={collapsed ? label : undefined}>
-        <Icon className="h-4 w-4 shrink-0" aria-hidden />
-        {!collapsed && <span className="truncate">{label}</span>}
+        {({ isActive }: { isActive: boolean }) => (
+          <>
+            {isActive && (
+              <span className="absolute -left-3 top-1.5 h-6 w-1 rounded-r-full bg-accent" aria-hidden />
+            )}
+            <Icon className={cn('h-4 w-4 shrink-0', isActive && 'text-accent')} aria-hidden />
+            {!collapsed && <span className="truncate">{label}</span>}
+          </>
+        )}
       </NavLink>
     )
     return collapsed ? (
@@ -86,31 +98,31 @@ export default function Sidebar() {
   return (
     <aside
       className={cn(
-        'sticky top-0 flex h-screen shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-200',
-        collapsed ? 'w-16' : 'w-60',
+        'sticky top-0 flex h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200',
+        collapsed ? 'w-[68px]' : 'w-60',
       )}
       aria-label="Primary"
     >
-      <div className={cn('flex h-16 items-center gap-2.5 border-b border-line px-4', collapsed && 'justify-center px-0')}>
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-fg">
+      <div className={cn('flex h-16 items-center gap-2.5 px-4', collapsed && 'justify-center px-0')}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-accent text-primary-fg shadow-raised">
           <Sparkles className="h-4 w-4" aria-hidden />
         </span>
         {!collapsed && (
           <div className="min-w-0 leading-tight">
-            <p className="font-display text-base font-semibold text-ink">Clario</p>
-            <p className="truncate text-[11px] text-ink-subtle">E-commerce Support Copilot</p>
+            <p className="font-display text-base font-semibold text-sidebar-text">Clario</p>
+            <p className="truncate text-[11px] text-sidebar-muted">E-commerce Support Copilot</p>
           </div>
         )}
       </div>
 
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-3">
         <div>{renderLink('/', 'Home', Home, true)}</div>
         {GROUPS.map((g) => (
           <div key={g.label}>
             {!collapsed ? (
-              <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">{g.label}</p>
+              <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted">{g.label}</p>
             ) : (
-              <div className="mx-auto mb-2 h-px w-6 bg-line" aria-hidden />
+              <div className="mx-auto mb-2 h-px w-6 bg-sidebar-border" aria-hidden />
             )}
             <ul className="space-y-0.5">
               {g.items.map((it) => (
@@ -121,11 +133,32 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      <div className="border-t border-line p-3">
-        {!collapsed && (
-          <div className="mb-2 rounded-lg bg-surface-muted px-3 py-2">
-            <p className="text-[11px] text-ink-subtle">Supporting store</p>
-            <p className="text-sm font-semibold text-ink">{brand}</p>
+      <div className="space-y-2 p-3">
+        {/* Store card */}
+        {collapsed ? (
+          <Tooltip content={`Supporting ${brand}`} side="right">
+            <span
+              tabIndex={0}
+              className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-primary-fg outline-none"
+              aria-label={`Supporting store: ${brand}`}
+            >
+              <ShoppingBag className="h-4 w-4" aria-hidden />
+            </span>
+          </Tooltip>
+        ) : (
+          <div className="flex items-center gap-3 rounded-xl border border-sidebar-border bg-sidebar-active/70 p-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-primary-fg">
+              <ShoppingBag className="h-4 w-4" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[11px] text-sidebar-muted">Store</p>
+              <p className="truncate text-sm font-semibold text-sidebar-text">{brand}</p>
+            </div>
+            {plan && (
+              <span className="ml-auto shrink-0 rounded-full border border-sidebar-border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sidebar-text">
+                Plus
+              </span>
+            )}
           </div>
         )}
         <button
@@ -134,7 +167,7 @@ export default function Sidebar() {
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!collapsed}
           className={cn(
-            'flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-sm text-ink-muted hover:bg-surface-muted hover:text-ink',
+            'flex h-9 w-full items-center gap-2 rounded-full px-3 text-sm text-sidebar-muted hover:bg-sidebar-active/60 hover:text-sidebar-text',
             collapsed && 'justify-center px-0',
           )}
         >

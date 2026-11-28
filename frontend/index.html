@@ -6,13 +6,27 @@
     <title>Clario: E-commerce Support Copilot</title>
     <meta name="description" content="Real-time AI coaching for ShopNest customer-support agents." />
     <script>
-      // Apply the saved theme before first paint (no flash). Storage may be blocked.
-      try {
-        var t = localStorage.getItem('clario-theme')
-        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.classList.add('dark')
-        }
-      } catch (e) {}
+      // Apply the saved palette + light/dark mode before first paint (no flash).
+      // Keys match src/lib/theme.tsx. Storage may be blocked, so guard everything.
+      ;(function () {
+        var root = document.documentElement
+        var palettes = ['ocean', 'emerald', 'sunset', 'royal', 'graphite']
+        var palette = 'ocean'
+        var mode = 'system'
+        try {
+          // ?theme=<palette>&mode=light|dark|system overrides and saves the choice.
+          var q = new URLSearchParams(location.search)
+          if (palettes.indexOf(q.get('theme')) >= 0) localStorage.setItem('clario-palette', q.get('theme'))
+          if (['light', 'dark', 'system'].indexOf(q.get('mode')) >= 0) localStorage.setItem('clario-mode', q.get('mode'))
+          var p = localStorage.getItem('clario-palette')
+          if (palettes.indexOf(p) >= 0) palette = p
+          var m = localStorage.getItem('clario-mode') || localStorage.getItem('clario-theme')
+          if (m === 'light' || m === 'dark' || m === 'system') mode = m
+        } catch (e) {}
+        root.setAttribute('data-theme', palette)
+        var dark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        if (dark) root.classList.add('dark')
+      })()
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

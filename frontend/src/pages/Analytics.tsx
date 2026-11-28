@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { BarChart3, BookX, FileText, Gauge, MessagesSquare, RefreshCw, ShieldAlert } from 'lucide-react'
+import { Activity, BarChart3, BookX, FileText, Gauge, MessagesSquare, RefreshCw, ShieldAlert, Target } from 'lucide-react'
 import {
   Bar,
   BarChart,
@@ -12,7 +12,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, StatTile } from '../components/ui'
+import { Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, StatTile, type Tone, type Trend } from '../components/ui'
+import { chartColor } from '../lib/theme'
 import { getAnalyticsDashboard, type AnalyticsData } from '../services/api'
 
 const axis = { fill: 'rgb(var(--c-ink-subtle))', fontSize: 12 }
@@ -51,9 +52,21 @@ export default function Analytics() {
     data?.top_escalation_trigger_counts ?? (data?.top_escalation_triggers ?? []).map((t) => ({ trigger: t, count: 1 }))
   const gaps = Array.isArray(data?.identified_knowledge_gaps) ? data!.identified_knowledge_gaps : []
 
+  // Quality trend: latest scored session vs the previous one.
+  const scored = trend.filter((t) => typeof t.resolution_score === 'number')
+  const qualityTrend: Trend | null =
+    scored.length >= 2
+      ? (() => {
+          const d = (scored[scored.length - 1].resolution_score as number) - (scored[scored.length - 2].resolution_score as number)
+          return { direction: d > 0 ? 'up' : d < 0 ? 'down' : 'flat', label: `${d > 0 ? '+' : ''}${Math.round(d)} vs previous` } as Trend
+        })()
+      : null
+
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<BarChart3 className="h-5 w-5" />}
+        tone="violet"
         eyebrow="Insights"
         title="Analytics"
         description="Team-wide trends across ShopNest coaching sessions. Reports without an AI score are excluded."
@@ -67,61 +80,62 @@ export default function Analytics() {
       {error && <ErrorState title="Could not load analytics" message={error} onRetry={load} />}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Sessions" value={sum?.total_sessions ?? 0} icon={<MessagesSquare className="h-4 w-4" aria-hidden />} loading={loading} />
+        <StatTile label="Sessions" value={sum?.total_sessions ?? 0} icon={<MessagesSquare className="h-4 w-4" aria-hidden />} tone="blue" loading={loading} />
         <StatTile
           label="Scored reports"
           value={sum?.completed_reports ?? 0}
           hint={sum?.fallback_reports_excluded ? `${sum.fallback_reports_excluded} fallback excluded` : undefined}
           icon={<FileText className="h-4 w-4" aria-hidden />}
-          tone="accent"
+          tone="green"
           loading={loading}
         />
-        <StatTile label="Messages analysed" value={sum?.total_messages ?? 0} icon={<BarChart3 className="h-4 w-4" aria-hidden />} tone="info" loading={loading} />
+        <StatTile label="Messages analysed" value={sum?.total_messages ?? 0} icon={<BarChart3 className="h-4 w-4" aria-hidden />} tone="violet" loading={loading} />
         <StatTile
           label="Avg quality score"
           value={sum?.completed_reports ? `${sum.avg_resolution_score}` : '—'}
           hint="Out of 100"
           icon={<Gauge className="h-4 w-4" aria-hidden />}
-          tone="success"
+          tone="amber"
+          trend={qualityTrend}
           loading={loading}
         />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <ChartCard title="Intent distribution" description="Customer messages by e-commerce intent" loading={loading} empty={!intents.length}>
+        <ChartCard icon={<Target className="h-4 w-4" />} tone="blue" title="Intent distribution" description="Customer messages by e-commerce intent" loading={loading} empty={!intents.length}>
           <BarChart data={intents} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 24 }}>
             <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={axis} />
             <YAxis type="category" dataKey="intent" width={140} tick={axis} tickFormatter={short(20)} interval={0} />
             <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgb(var(--c-surface-muted))' }} />
-            <Bar dataKey="count" name="Messages" fill="rgb(var(--c-primary))" radius={[0, 4, 4, 0]} />
+            <Bar dataKey="count" name="Messages" fill={chartColor(1)} radius={[0, 4, 4, 0]} />
           </BarChart>
         </ChartCard>
 
-        <ChartCard title="Frustration vs quality" description="Last 10 scored sessions" loading={loading} empty={!trend.length}>
+        <ChartCard icon={<Activity className="h-4 w-4" />} tone="amber" title="Frustration vs quality" description="Last 10 scored sessions" loading={loading} empty={!trend.length}>
           <LineChart data={trend} margin={{ top: 4, right: 16, bottom: 0, left: -16 }}>
             <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={axis} />
             <YAxis domain={[0, 100]} tick={axis} />
             <RTooltip contentStyle={tooltipStyle} />
             <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Line type="monotone" dataKey="average_frustration" name="Avg frustration" stroke="rgb(var(--c-warning))" strokeWidth={2} connectNulls />
-            <Line type="monotone" dataKey="resolution_score" name="Quality score" stroke="rgb(var(--c-accent))" strokeWidth={2} connectNulls />
+            <Line type="monotone" dataKey="average_frustration" name="Avg frustration" stroke={chartColor(3)} strokeWidth={2.5} connectNulls />
+            <Line type="monotone" dataKey="resolution_score" name="Quality score" stroke={chartColor(2)} strokeWidth={2.5} connectNulls />
           </LineChart>
         </ChartCard>
 
-        <ChartCard title="Top escalation triggers" description="Most frequent across scored reports" loading={loading} empty={!triggers.length}>
+        <ChartCard icon={<ShieldAlert className="h-4 w-4" />} tone="red" title="Top escalation triggers" description="Most frequent across scored reports" loading={loading} empty={!triggers.length}>
           <BarChart data={triggers} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 24 }}>
             <CartesianGrid stroke="rgb(var(--c-line))" strokeDasharray="3 3" horizontal={false} />
             <XAxis type="number" allowDecimals={false} tick={axis} />
             <YAxis type="category" dataKey="trigger" width={190} tick={axis} tickFormatter={short(28)} interval={0} />
             <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgb(var(--c-surface-muted))' }} />
-            <Bar dataKey="count" name="Reports" fill="rgb(var(--c-danger))" radius={[0, 4, 4, 0]} />
+            <Bar dataKey="count" name="Reports" fill={chartColor(5)} radius={[0, 4, 4, 0]} />
           </BarChart>
         </ChartCard>
 
         <Card>
-          <CardHeader icon={<BookX className="h-4 w-4" aria-hidden />} title="Knowledge gaps" description="Missing or misquoted ShopNest policy topics" />
+          <CardHeader icon={<BookX className="h-4 w-4" aria-hidden />} tone="blue" title="Knowledge gaps" description="Missing or misquoted ShopNest policy topics" />
           <div className="p-5">
             {loading ? (
               <Skeleton className="h-40" />
@@ -135,7 +149,7 @@ export default function Analytics() {
                 ))}
               </ul>
             ) : (
-              <EmptyState title="No knowledge gaps reported" className="py-6" />
+              <EmptyState illustration="docs" tone="blue" title="No knowledge gaps reported" className="py-6" />
             )}
           </div>
         </Card>
@@ -147,10 +161,14 @@ export default function Analytics() {
 function ChartCard({
   title,
   description,
+  icon,
+  tone,
   loading,
   empty,
   children,
 }: {
+  icon?: React.ReactNode
+  tone?: Tone
   title: string
   description: string
   loading: boolean
@@ -159,12 +177,18 @@ function ChartCard({
 }) {
   return (
     <Card>
-      <CardHeader title={title} description={description} />
+      <CardHeader icon={icon} tone={tone} title={title} description={description} />
       <div className="p-5">
         {loading ? (
           <Skeleton className="h-64" />
         ) : empty ? (
-          <EmptyState title="No data yet" description="Run sessions and generate reports to populate this chart." className="h-64" />
+          <EmptyState
+            illustration="chart"
+            tone={tone}
+            title="No data yet"
+            description="Run sessions and generate reports to populate this chart."
+            className="h-64"
+          />
         ) : (
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">

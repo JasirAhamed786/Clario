@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bot, ClipboardPaste, History, Play } from 'lucide-react'
+import { Bot, ClipboardPaste, History, Play, PlusCircle } from 'lucide-react'
 import {
   Badge,
   Button,
@@ -110,6 +110,8 @@ export default function SessionConfig() {
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<PlusCircle className="h-5 w-5" />}
+        tone="primary"
         eyebrow="Setup"
         title="New coaching session"
         description="Configure the ShopNest order and situation. Clario uses these details to simulate the shopper and ground its coaching."
@@ -120,7 +122,7 @@ export default function SessionConfig() {
       <form onSubmit={submit} className="grid gap-6 xl:grid-cols-3" noValidate>
         <div className="space-y-6 xl:col-span-2">
           <Card>
-            <CardHeader title="Mode" description="How customer messages arrive in the console" />
+            <CardHeader icon={<Bot className="h-4 w-4" />} tone="violet" title="Mode" description="How customer messages arrive in the console" />
             <fieldset className="grid gap-3 p-5 md:grid-cols-3">
               <legend className="sr-only">Session mode</legend>
               {MODES.map((m) => {
@@ -152,7 +154,7 @@ export default function SessionConfig() {
           </Card>
 
           <Card>
-            <CardHeader title="Scenario & customer" description="Presets come from the ShopNest domain profile" />
+            <CardHeader icon={<ClipboardPaste className="h-4 w-4" />} tone="blue" title="Scenario & customer" description="Presets come from the ShopNest domain profile" />
             <div className="grid gap-5 p-5 md:grid-cols-2">
               {loading || !domain ? (
                 Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-16" />)

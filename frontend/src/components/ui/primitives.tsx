@@ -1,20 +1,95 @@
 import React, { forwardRef, useId } from 'react'
-import { AlertTriangle, Inbox, Loader2, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Loader2, RefreshCw } from 'lucide-react'
+import { Illustration, type IllustrationKind } from './illustrations'
 
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ')
 }
 
+/* ─── Tones ──────────────────────────────────────────────────────── */
+
+/**
+ * Semantic tones. Theme tones (primary/accent) follow the active palette;
+ * the hue tones (blue…red) are fixed feature colours used for icon chips.
+ * Convention: intent/knowledge = blue, coaching = green, escalation = amber/red.
+ */
+export type Tone =
+  | 'neutral'
+  | 'primary'
+  | 'accent'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'info'
+  | 'blue'
+  | 'violet'
+  | 'green'
+  | 'teal'
+  | 'amber'
+  | 'red'
+
+/** Soft tinted background + darker text (badges, chips). */
+export const toneCls: Record<Tone, string> = {
+  neutral: 'bg-surface-muted text-ink-muted border-line',
+  primary: 'bg-primary-soft text-primary-text border-primary/20',
+  accent: 'bg-accent-soft text-accent-text border-accent/25',
+  success: 'bg-success-soft text-success-text border-success/25',
+  warning: 'bg-warning-soft text-warning-text border-warning/30',
+  danger: 'bg-danger-soft text-danger-text border-danger/25',
+  info: 'bg-info-soft text-info-text border-info/25',
+  blue: 'bg-blue-soft text-blue-text border-blue/25',
+  violet: 'bg-violet-soft text-violet-text border-violet/25',
+  green: 'bg-green-soft text-green-text border-green/25',
+  teal: 'bg-teal-soft text-teal-text border-teal/25',
+  amber: 'bg-amber-soft text-amber-text border-amber/30',
+  red: 'bg-red-soft text-red-text border-red/25',
+}
+
+/** CSS variable (RGB triplet) behind each tone's solid colour. */
+export const toneVar: Record<Tone, string> = {
+  neutral: '--c-line-strong',
+  primary: '--c-primary',
+  accent: '--c-accent',
+  success: '--c-success',
+  warning: '--c-warning',
+  danger: '--c-danger',
+  info: '--c-info',
+  blue: '--c-blue',
+  violet: '--c-violet',
+  green: '--c-green',
+  teal: '--c-teal',
+  amber: '--c-amber',
+  red: '--c-red',
+}
+export const toneColor = (t: Tone, alpha = 1) => `rgb(var(${toneVar[t]}) / ${alpha})`
+
+const solidCls: Record<Tone, string> = {
+  neutral: 'bg-ink-subtle',
+  primary: 'bg-primary',
+  accent: 'bg-accent',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  danger: 'bg-danger',
+  info: 'bg-info',
+  blue: 'bg-blue',
+  violet: 'bg-violet',
+  green: 'bg-green',
+  teal: 'bg-teal',
+  amber: 'bg-amber',
+  red: 'bg-red',
+}
+
 /* ─── Button ─────────────────────────────────────────────────────── */
 
-type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'tinted'
 type ButtonSize = 'sm' | 'md' | 'lg'
 
 const variantCls: Record<ButtonVariant, string> = {
   primary: 'bg-primary text-primary-fg hover:bg-primary-hover shadow-card',
   secondary: 'bg-surface text-ink border border-line-strong hover:bg-surface-muted',
   ghost: 'text-ink-muted hover:bg-surface-muted hover:text-ink',
-  danger: 'bg-danger text-white hover:bg-danger/90 shadow-card',
+  danger: 'bg-danger-soft text-danger-text border border-danger/40 hover:bg-danger/20',
+  tinted: 'bg-primary-soft text-primary-text border border-primary/20 hover:bg-primary/15',
 }
 const sizeCls: Record<ButtonSize, string> = {
   sm: 'h-8 px-3 text-xs gap-1.5',
@@ -54,16 +129,47 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 })
 
+/* ─── Icon chip ──────────────────────────────────────────────────── */
+
+export function IconChip({
+  tone = 'primary',
+  size = 'md',
+  children,
+  className,
+}: {
+  tone?: Tone
+  size?: 'sm' | 'md' | 'lg'
+  children: React.ReactNode
+  className?: string
+}) {
+  const s = { sm: 'h-7 w-7 rounded-md', md: 'h-9 w-9 rounded-lg', lg: 'h-11 w-11 rounded-xl' }[size]
+  return (
+    <span className={cn('flex shrink-0 items-center justify-center border', s, toneCls[tone], className)} aria-hidden>
+      {children}
+    </span>
+  )
+}
+
 /* ─── Card ───────────────────────────────────────────────────────── */
 
-export function Card({
-  className,
-  children,
-  as: As = 'section',
-  ...rest
-}: React.HTMLAttributes<HTMLElement> & { as?: 'section' | 'div' | 'article' }) {
+export interface CardProps extends React.HTMLAttributes<HTMLElement> {
+  as?: 'section' | 'div' | 'article'
+  /** Lift + coloured top edge on hover. */
+  interactive?: boolean
+  /** Colour of the hover top edge (defaults to primary). */
+  edge?: Tone
+  /** Coloured left border, e.g. insight cards coded by type. */
+  stripe?: Tone
+}
+
+export function Card({ className, children, as: As = 'section', interactive, edge, stripe, style, ...rest }: CardProps) {
+  const vars = edge ? ({ '--card-edge': `var(${toneVar[edge]})` } as React.CSSProperties) : undefined
   return (
-    <As className={cn('card', className)} {...rest}>
+    <As
+      className={cn('card', interactive && 'card-hover', stripe && 'border-l-4', className)}
+      style={{ ...vars, ...(stripe ? { borderLeftColor: toneColor(stripe) } : null), ...style }}
+      {...rest}
+    >
       {children}
     </As>
   )
@@ -73,12 +179,14 @@ export function CardHeader({
   title,
   description,
   icon,
+  tone = 'primary',
   action,
   className,
 }: {
   title: React.ReactNode
   description?: React.ReactNode
   icon?: React.ReactNode
+  tone?: Tone
   action?: React.ReactNode
   className?: string
 }) {
@@ -86,9 +194,9 @@ export function CardHeader({
     <div className={cn('flex items-start justify-between gap-3 border-b border-line px-5 py-4', className)}>
       <div className="flex min-w-0 items-start gap-3">
         {icon && (
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary-text">
+          <IconChip tone={tone} size="sm" className="mt-0.5">
             {icon}
-          </span>
+          </IconChip>
         )}
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-ink">{title}</h2>
@@ -102,26 +210,17 @@ export function CardHeader({
 
 /* ─── Badge ──────────────────────────────────────────────────────── */
 
-export type Tone = 'neutral' | 'primary' | 'accent' | 'success' | 'warning' | 'danger' | 'info'
-
-const toneCls: Record<Tone, string> = {
-  neutral: 'bg-surface-muted text-ink-muted border-line',
-  primary: 'bg-primary-soft text-primary-text border-primary/20',
-  accent: 'bg-accent-soft text-accent-text border-accent/25',
-  success: 'bg-success-soft text-success-text border-success/25',
-  warning: 'bg-warning-soft text-warning-text border-warning/30',
-  danger: 'bg-danger-soft text-danger-text border-danger/25',
-  info: 'bg-info-soft text-info-text border-info/25',
-}
-
 export function Badge({
   tone = 'neutral',
   icon,
+  dot,
   className,
   children,
 }: {
   tone?: Tone
   icon?: React.ReactNode
+  /** Small solid status dot before the label. */
+  dot?: boolean
   className?: string
   children: React.ReactNode
 }) {
@@ -133,6 +232,7 @@ export function Badge({
         className,
       )}
     >
+      {dot && <span className={cn('h-1.5 w-1.5 rounded-full', solidCls[tone])} aria-hidden />}
       {icon}
       {children}
     </span>
@@ -248,12 +348,17 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function EmptyState({
   icon,
+  illustration = 'inbox',
+  tone = 'primary',
   title,
   description,
   action,
   className,
 }: {
+  /** Legacy: small icon. When given without an explicit illustration it is shown in a chip. */
   icon?: React.ReactNode
+  illustration?: IllustrationKind
+  tone?: Tone
   title: string
   description?: React.ReactNode
   action?: React.ReactNode
@@ -261,9 +366,14 @@ export function EmptyState({
 }) {
   return (
     <div className={cn('flex flex-col items-center justify-center px-6 py-10 text-center', className)}>
-      <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-surface-muted text-ink-subtle">
-        {icon ?? <Inbox className="h-5 w-5" aria-hidden />}
-      </span>
+      <div className="relative mb-4">
+        <Illustration kind={illustration} tone={tone} className="h-24 w-32" />
+        {icon && (
+          <IconChip tone={tone} size="sm" className="absolute -bottom-1 -right-1 bg-surface shadow-card">
+            {icon}
+          </IconChip>
+        )}
+      </div>
       <h3 className="text-sm font-semibold text-ink">{title}</h3>
       {description && <p className="mt-1 max-w-sm text-sm text-ink-muted">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
@@ -303,20 +413,11 @@ export function ErrorState({
 
 /* ─── Meter (0–100) ──────────────────────────────────────────────── */
 
+/** Sentiment / risk scale: green → amber → red. */
 export function meterTone(value: number, thresholds: [number, number] = [45, 75]): Tone {
   if (value >= thresholds[1]) return 'danger'
   if (value >= thresholds[0]) return 'warning'
   return 'success'
-}
-
-const meterFill: Record<Tone, string> = {
-  neutral: 'bg-ink-subtle',
-  primary: 'bg-primary',
-  accent: 'bg-accent',
-  success: 'bg-success',
-  warning: 'bg-warning',
-  danger: 'bg-danger',
-  info: 'bg-info',
 }
 
 export function Meter({
@@ -348,7 +449,7 @@ export function Meter({
         aria-valuemax={100}
         aria-valuenow={v}
       >
-        <div className={cn('h-full rounded-full transition-[width] duration-500', meterFill[t])} style={{ width: `${v}%` }} />
+        <div className={cn('h-full rounded-full transition-[width] duration-500', solidCls[t])} style={{ width: `${v}%` }} />
       </div>
     </div>
   )
@@ -356,12 +457,20 @@ export function Meter({
 
 /* ─── StatTile ───────────────────────────────────────────────────── */
 
+export interface Trend {
+  direction: 'up' | 'down' | 'flat'
+  label: string
+  /** Whether "up" is good (green) or bad (red). Default: up is good. */
+  upIsGood?: boolean
+}
+
 export function StatTile({
   label,
   value,
   hint,
   icon,
   tone = 'primary',
+  trend,
   loading,
 }: {
   label: string
@@ -369,22 +478,30 @@ export function StatTile({
   hint?: React.ReactNode
   icon?: React.ReactNode
   tone?: Tone
+  trend?: Trend | null
   loading?: boolean
 }) {
+  const good = trend && trend.direction !== 'flat' && (trend.direction === 'up') === (trend.upIsGood ?? true)
+  const TrendIcon = trend?.direction === 'up' ? ArrowUpRight : trend?.direction === 'down' ? ArrowDownRight : ArrowRight
   return (
-    <Card as="div" className="p-5">
+    <Card as="div" interactive edge={tone} className="p-5">
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-medium text-ink-muted">{label}</p>
-        {icon && (
-          <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg border', toneCls[tone])}>{icon}</span>
-        )}
+        {icon && <IconChip tone={tone}>{icon}</IconChip>}
       </div>
       {loading ? (
         <Skeleton className="mt-3 h-8 w-20" />
       ) : (
-        <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-ink">{value}</p>
+        <p className="mt-1 font-display text-3xl font-semibold tracking-tight text-ink">{value}</p>
       )}
-      {hint && <p className="mt-1 text-xs text-ink-subtle">{hint}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {trend && !loading && (
+          <Badge tone={trend.direction === 'flat' ? 'neutral' : good ? 'success' : 'danger'} icon={<TrendIcon className="h-3 w-3" aria-hidden />}>
+            {trend.label}
+          </Badge>
+        )}
+        {hint && <p className="text-xs text-ink-subtle">{hint}</p>}
+      </div>
     </Card>
   )
 }
@@ -396,12 +513,41 @@ export function PageHeader({
   title,
   description,
   actions,
+  icon,
+  tone = 'primary',
 }: {
   eyebrow?: string
   title: string
   description?: React.ReactNode
   actions?: React.ReactNode
+  /** When given, renders the coloured header band with an icon chip. */
+  icon?: React.ReactNode
+  tone?: Tone
 }) {
+  if (icon) {
+    return (
+      <header
+        className="relative mb-6 overflow-hidden rounded-2xl border border-line px-6 py-5"
+        style={{
+          backgroundImage: `linear-gradient(120deg, ${toneColor(tone, 0.14)}, ${toneColor(tone, 0.04)} 55%, rgb(var(--c-surface)))`,
+        }}
+      >
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <IconChip tone={tone} size="lg">
+              {icon}
+            </IconChip>
+            <div className="min-w-0">
+              {eyebrow && <p className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">{eyebrow}</p>}
+              <h1 className="text-2xl font-semibold text-ink">{title}</h1>
+              {description && <p className="mt-0.5 max-w-3xl text-sm text-ink-muted">{description}</p>}
+            </div>
+          </div>
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      </header>
+    )
+  }
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">

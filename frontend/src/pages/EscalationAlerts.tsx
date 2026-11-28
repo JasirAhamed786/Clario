@@ -32,6 +32,8 @@ export default function EscalationAlerts() {
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<ShieldAlert className="h-5 w-5" />}
+        tone="amber"
         eyebrow="Workspace"
         title="Escalations"
         description="Risk is scored 0–100 on every customer turn: 75+ is high, 45+ is medium. Mandatory ShopNest triggers always score high."
@@ -60,12 +62,19 @@ export default function EscalationAlerts() {
           {view === 'session' ? (
             !s.sessionId ? (
               <Card>
-                <EmptyState title="No active session" description="Switch to “All sessions” to review alerts across the team." />
+                <EmptyState
+                  illustration="shield"
+                  tone="amber"
+                  title="No active session"
+                  description="Review alerts raised across every session instead."
+                  action={<Button variant="tinted" onClick={() => setView('all')}>Show all sessions</Button>}
+                />
               </Card>
             ) : queue.length === 0 ? (
               <Card>
                 <EmptyState
-                  icon={<ShieldCheck className="h-5 w-5" aria-hidden />}
+                  illustration="shield"
+                  tone="green"
                   title="No escalation signals yet"
                   description="Each analysed customer turn adds an entry here."
                 />
@@ -75,7 +84,7 @@ export default function EscalationAlerts() {
                 {queue.map((e) => (
                   <li key={`${e.turnIndex}-${e.timestamp}`} className="relative">
                     <Dot level={e.escalation.risk_level} />
-                    <Card as="article" className="p-5">
+                    <Card as="article" stripe={riskTone(e.escalation.risk_level)} className="p-5">
                       <div className="mb-3 flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-ink-subtle">Turn {e.turnIndex}</span>
                         <Badge tone={riskTone(e.escalation.risk_level)}>{e.escalation.risk_level} risk</Badge>
@@ -119,14 +128,14 @@ export default function EscalationAlerts() {
             </div>
           ) : alerts.length === 0 ? (
             <Card>
-              <EmptyState icon={<ShieldCheck className="h-5 w-5" aria-hidden />} title="No medium or high alerts" />
+              <EmptyState illustration="shield" tone="green" title="No medium or high alerts" description="Every analysed turn is currently low risk." />
             </Card>
           ) : (
             <ol className="relative space-y-4 border-l border-line pl-6">
               {alerts.map((a) => (
                 <li key={`${a.session_id}-${a.turn_index}`} className="relative">
                   <Dot level={a.risk} />
-                  <Card as="article" className="p-5">
+                  <Card as="article" stripe={riskTone(a.risk)} className="p-5">
                     <div className="mb-2 flex flex-wrap items-center gap-2">
                       <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-xs">{shortId(a.session_id)}</code>
                       <span className="font-mono text-xs text-ink-subtle">Turn {a.turn_index}</span>
@@ -145,7 +154,7 @@ export default function EscalationAlerts() {
         </div>
 
         <Card className="h-fit">
-          <CardHeader icon={<ShieldAlert className="h-4 w-4" aria-hidden />} title="ShopNest escalation matrix" />
+          <CardHeader icon={<ShieldAlert className="h-4 w-4" aria-hidden />} tone="red" title="ShopNest escalation matrix" />
           <div className="space-y-4 p-5">
             {domain ? (
               <>

@@ -28,6 +28,10 @@ import {
   Skeleton,
   Textarea,
   cn,
+  IconChip,
+  meterTone,
+  toneColor,
+  type Tone,
   useToast,
 } from '../components/ui'
 import { useSession, type ChatMessage } from '../context/SessionContext'
@@ -91,7 +95,8 @@ export default function LiveConsole() {
     return (
       <Card className="mx-auto mt-10 max-w-lg">
         <EmptyState
-          icon={<MessagesSquare className="h-5 w-5" aria-hidden />}
+          illustration="chat"
+          tone="primary"
           title="No active session"
           description="Start a ShopNest scenario to open the live console. Coaching, knowledge and escalation insights appear here on every turn."
           action={
@@ -153,17 +158,43 @@ export default function LiveConsole() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <h1 className="mr-2 text-xl font-semibold text-ink">Live console</h1>
-        {s.productCategory && <Badge>{s.productCategory}</Badge>}
-        {s.orderValue != null && <Badge>{formatINR(s.orderValue)}</Badge>}
-        {s.paymentMethod && <Badge>{s.paymentMethod}</Badge>}
-        {s.persona && <Badge tone="accent" icon={<User className="h-3 w-3" aria-hidden />}>{s.persona}</Badge>}
-        {!s.productCategory && s.productContext && (
-          <span className="truncate text-ink-muted" title={s.productContext}>
-            {s.productContext}
-          </span>
-        )}
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+        <div className="hero-wash flex flex-wrap items-center gap-2 px-5 py-3 text-sm">
+          <IconChip tone="primary" size="sm">
+            <MessagesSquare className="h-3.5 w-3.5" />
+          </IconChip>
+          <h1 className="mr-2 text-lg font-semibold text-ink">Live console</h1>
+          {s.productCategory && <Badge>{s.productCategory}</Badge>}
+          {s.orderValue != null && <Badge>{formatINR(s.orderValue)}</Badge>}
+          {s.paymentMethod && <Badge>{s.paymentMethod}</Badge>}
+          {s.persona && <Badge tone="accent" icon={<User className="h-3 w-3" aria-hidden />}>{s.persona}</Badge>}
+          {!s.productCategory && s.productContext && (
+            <span className="truncate text-ink-muted" title={s.productContext}>
+              {s.productContext}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+          <SignalCell
+            tone={s.latestIntentSentiment?.intent === 'out_of_scope' ? 'neutral' : 'blue'}
+            label="Intent"
+            value={s.latestIntentSentiment ? humanize(s.latestIntentSentiment.intent, intentLabels) : '—'}
+          />
+          <SignalCell
+            tone={s.latestIntentSentiment ? meterTone(s.latestIntentSentiment.frustration_score) : 'neutral'}
+            label="Sentiment"
+            value={
+              s.latestIntentSentiment
+                ? `${humanize(s.latestIntentSentiment.emotion)} · ${s.latestIntentSentiment.frustration_score}/100`
+                : '—'
+            }
+          />
+          <SignalCell
+            tone={s.latestEscalation ? riskTone(s.latestEscalation.risk_level) : 'neutral'}
+            label="Escalation risk"
+            value={s.latestEscalation ? `${humanize(s.latestEscalation.risk_level)} · ${s.latestEscalation.escalation_risk}/100` : '—'}
+          />
+        </div>
       </div>
 
       {showBanner && latestEntry && (
@@ -225,6 +256,8 @@ export default function LiveConsole() {
           <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto px-5 py-5" aria-live="polite">
             {s.messages.length === 0 && !pending ? (
               <EmptyState
+                illustration={mode === 'Replay' ? 'docs' : 'chat'}
+                tone="primary"
                 title={mode === 'Manual' ? 'Paste the first customer message' : mode === 'Replay' ? 'Upload a transcript to begin' : 'Waiting for the customer'}
                 description={
                   mode === 'Manual'
@@ -255,7 +288,7 @@ export default function LiveConsole() {
             </div>
           )}
 
-          <div className="border-t border-line p-4">
+          <div className="sticky bottom-0 rounded-b-xl border-t border-line bg-surface-muted/60 p-4 backdrop-blur">
             {mode === 'Replay' ? (
               s.replayTotal === 0 ? (
                 <div className="flex flex-wrap items-center gap-3">
@@ -321,15 +354,15 @@ export default function LiveConsole() {
 
         {/* ── Insights ── */}
         <div className="space-y-4">
-          <Card>
-            <CardHeader title="Customer signals" icon={<Sparkles className="h-4 w-4" aria-hidden />} />
+          <Card stripe="blue">
+            <CardHeader title="Customer signals" tone="blue" icon={<Sparkles className="h-4 w-4" aria-hidden />} />
             <div className="space-y-4 p-5">
               {pending && !s.latestIntentSentiment ? (
                 <Skeleton className="h-16" />
               ) : s.latestIntentSentiment ? (
                 <>
                   <div className="flex flex-wrap gap-2">
-                    <Badge tone={s.latestIntentSentiment.intent === 'out_of_scope' ? 'neutral' : 'primary'}>
+                    <Badge tone={s.latestIntentSentiment.intent === 'out_of_scope' ? 'neutral' : 'blue'}>
                       {humanize(s.latestIntentSentiment.intent, intentLabels)}
                     </Badge>
                     <Badge tone={emotionTone(s.latestIntentSentiment.emotion)}>{humanize(s.latestIntentSentiment.emotion)}</Badge>
@@ -352,13 +385,14 @@ export default function LiveConsole() {
             </div>
           </Card>
 
-          <Card>
+          <Card stripe="green">
             <CardHeader
               title="Suggested reply"
+              tone="green"
               icon={<Lightbulb className="h-4 w-4" aria-hidden />}
               action={
                 coaching?.confidence != null && coaching.suggested_response ? (
-                  <Badge tone="accent">{Math.round(coaching.confidence * 100)}% confident</Badge>
+                  <Badge tone="green">{Math.round(coaching.confidence * 100)}% confident</Badge>
                 ) : undefined
               }
             />
@@ -371,7 +405,7 @@ export default function LiveConsole() {
                 </div>
               ) : coaching?.suggested_response ? (
                 <>
-                  <p className="whitespace-pre-wrap rounded-lg bg-surface-muted p-3 text-sm leading-relaxed text-ink">
+                  <p className="whitespace-pre-wrap rounded-lg border border-green/25 bg-green-soft/50 p-3 text-sm leading-relaxed text-ink">
                     {coaching.suggested_response}
                   </p>
                   <div className="flex gap-2">
@@ -422,8 +456,8 @@ export default function LiveConsole() {
             </div>
           </Card>
 
-          <Card>
-            <CardHeader title="Knowledge" icon={<BookOpen className="h-4 w-4" aria-hidden />} />
+          <Card stripe="blue">
+            <CardHeader title="Knowledge" tone="blue" icon={<BookOpen className="h-4 w-4" aria-hidden />} />
             <div className="space-y-3 p-5">
               {pending ? (
                 <Skeleton className="h-20" />
@@ -432,10 +466,10 @@ export default function LiveConsole() {
                   <details key={i} className="group rounded-lg border border-line p-3">
                     <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
                       <span className="min-w-0">
-                        <span className="block truncate font-mono text-xs text-primary-text">{r.source_document}</span>
+                        <span className="block truncate font-mono text-xs text-blue-text">{r.source_document}</span>
                         <span className="mt-1 block text-xs text-ink-muted">{r.why_relevant}</span>
                       </span>
-                      <Badge tone="info">{Math.round(r.relevance_score * 100)}%</Badge>
+                      <Badge tone="blue">{Math.round(r.relevance_score * 100)}%</Badge>
                     </summary>
                     <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-line pt-2 text-xs text-ink-muted">
                       {r.chunk_text}
@@ -453,8 +487,12 @@ export default function LiveConsole() {
           </Card>
 
           {s.latestEscalation?.reasoning?.length ? (
-            <Card>
-              <CardHeader title="Escalation reasoning" icon={<ShieldAlert className="h-4 w-4" aria-hidden />} />
+            <Card stripe={riskTone(s.latestEscalation.risk_level)}>
+              <CardHeader
+                title="Escalation reasoning"
+                tone={riskTone(s.latestEscalation.risk_level)}
+                icon={<ShieldAlert className="h-4 w-4" aria-hidden />}
+              />
               <ul className="list-disc space-y-1 p-5 pl-9 text-sm text-ink-muted">
                 {s.latestEscalation.reasoning.map((r) => (
                   <li key={r}>{r}</li>
@@ -468,6 +506,17 @@ export default function LiveConsole() {
   )
 }
 
+function SignalCell({ tone, label, value }: { tone: Tone; label: string; value: string }) {
+  return (
+    <div className="flex items-center gap-3 px-5 py-2.5" style={{ boxShadow: `inset 0 3px 0 ${toneColor(tone)}` }}>
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">{label}</p>
+        <p className="truncate text-sm font-medium text-ink">{value}</p>
+      </div>
+    </div>
+  )
+}
+
 function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Record<string, string>; self: boolean }) {
   const isAgent = m.role === 'agent'
   return (
@@ -475,7 +524,7 @@ function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Reco
       <span
         className={cn(
           'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-          isAgent ? 'bg-primary text-primary-fg' : 'bg-accent-soft text-accent-text',
+          isAgent ? 'bg-primary text-primary-fg' : 'border border-line-strong bg-surface text-ink-muted',
         )}
         aria-hidden
       >
@@ -485,7 +534,9 @@ function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Reco
         <div
           className={cn(
             'inline-block whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-left text-sm leading-relaxed',
-            isAgent ? 'rounded-tr-sm bg-primary text-primary-fg' : 'rounded-tl-sm bg-surface-muted text-ink',
+            isAgent
+              ? 'rounded-tr-sm border border-primary/25 bg-primary-soft text-ink'
+              : 'rounded-tl-sm border border-line bg-surface-muted text-ink',
             m.optimistic && 'opacity-70',
             m.sendFailed && 'ring-2 ring-danger',
           )}

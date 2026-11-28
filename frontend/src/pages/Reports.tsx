@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { BookX, ClipboardList, FileText, Lightbulb, RefreshCw, ShieldAlert } from 'lucide-react'
+import { Activity, BookX, ClipboardList, FileText, Lightbulb, RefreshCw, ShieldAlert } from 'lucide-react'
+import { chartColor } from '../lib/theme'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Meter, PageHeader, Skeleton, cn } from '../components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Meter, PageHeader, Skeleton, cn, type Tone } from '../components/ui'
 import { getReports, type ReportDoc } from '../services/api'
 import { formatDate, humanize, scoreTone, shortId } from '../lib/format'
 
@@ -31,6 +32,8 @@ export default function Reports() {
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<FileText className="h-5 w-5" />}
+        tone="teal"
         eyebrow="Insights"
         title="QA reports"
         description="Post-interaction reviews scored against the ShopNest QA rubric: policy accuracy, empathy, resolution, first-contact resolution and escalation handling."
@@ -55,7 +58,8 @@ export default function Reports() {
       ) : reports.length === 0 ? (
         <Card>
           <EmptyState
-            icon={<FileText className="h-5 w-5" aria-hidden />}
+            illustration="report"
+            tone="teal"
             title="No reports yet"
             description="End a session with “Generate report & end” to create its QA review."
           />
@@ -166,7 +170,7 @@ function ReportDetail({ r }: { r: ReportDoc }) {
       </Card>
 
       <Card>
-        <CardHeader title="Sentiment journey" description="Customer frustration per turn (lower is better)" />
+        <CardHeader icon={<Activity className="h-4 w-4" />} tone="amber" title="Sentiment journey" description="Customer frustration per turn (lower is better)" />
         <div className="p-5">
           {journey.some((p) => p.score != null) ? (
             <div className="h-56">
@@ -180,29 +184,29 @@ function ReportDetail({ r }: { r: ReportDoc }) {
                     formatter={(v: number, _n, item) => [`${v}/100 · ${item.payload.sentiment ?? ''}`, 'Frustration']}
                     labelFormatter={(t) => `Turn ${t}`}
                   />
-                  <Line type="monotone" dataKey="score" stroke="rgb(var(--c-primary))" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+                  <Line type="monotone" dataKey="score" stroke={chartColor(1)} strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
                 </LineChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <EmptyState title="No sentiment data" className="py-6" />
+            <EmptyState illustration="chart" tone="amber" title="No sentiment data" className="py-6" />
           )}
         </div>
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <ListCard icon={<Lightbulb className="h-4 w-4" aria-hidden />} title="Recommendations" items={asList(r.coaching_recommendations)} empty="No recommendations" />
-        <ListCard icon={<ShieldAlert className="h-4 w-4" aria-hidden />} title="Escalation triggers" items={asList(r.escalation_triggers)} empty="None detected" />
-        <ListCard icon={<BookX className="h-4 w-4" aria-hidden />} title="Knowledge gaps" items={asList(r.knowledge_gaps)} empty="No gaps found" />
+        <ListCard tone="green" icon={<Lightbulb className="h-4 w-4" aria-hidden />} title="Recommendations" items={asList(r.coaching_recommendations)} empty="No recommendations" />
+        <ListCard tone="amber" icon={<ShieldAlert className="h-4 w-4" aria-hidden />} title="Escalation triggers" items={asList(r.escalation_triggers)} empty="None detected" />
+        <ListCard tone="blue" icon={<BookX className="h-4 w-4" aria-hidden />} title="Knowledge gaps" items={asList(r.knowledge_gaps)} empty="No gaps found" />
       </div>
     </div>
   )
 }
 
-function ListCard({ icon, title, items, empty }: { icon: React.ReactNode; title: string; items: string[]; empty: string }) {
+function ListCard({ icon, title, items, empty, tone }: { icon: React.ReactNode; title: string; items: string[]; empty: string; tone: Tone }) {
   return (
-    <Card>
-      <CardHeader icon={icon} title={title} />
+    <Card stripe={tone}>
+      <CardHeader icon={icon} tone={tone} title={title} />
       <div className="p-5">
         {items.length ? (
           <ul className="space-y-2 text-sm text-ink-muted">

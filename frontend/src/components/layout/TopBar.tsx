@@ -1,16 +1,18 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FileText, LogOut, Moon, Plus, Sun } from 'lucide-react'
-import { Badge, Button, Modal, useToast } from '../ui'
+import { Badge, Button, Modal, Tooltip, useToast } from '../ui'
 import { useSession } from '../../context/SessionContext'
 import { generateReport } from '../../services/api'
 import { shortId } from '../../lib/format'
-import type { Theme } from '../../lib/theme'
+import { useTheme } from '../../lib/theme'
+import ThemePicker from './ThemePicker'
 
-export default function TopBar({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
+export default function TopBar() {
   const session = useSession()
   const navigate = useNavigate()
   const toast = useToast()
+  const { resolved, toggleDark } = useTheme()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [generating, setGenerating] = useState(false)
 
@@ -41,35 +43,37 @@ export default function TopBar({ theme, onToggleTheme }: { theme: Theme; onToggl
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-surface/90 px-6 backdrop-blur">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-line bg-surface/85 px-6 backdrop-blur">
+      <div className="flex min-w-0 flex-1 items-center">
         {session.restoring ? (
           <span className="text-sm text-ink-subtle">Restoring session…</span>
         ) : session.isSessionActive ? (
-          <>
-            <span className="relative flex h-2.5 w-2.5" aria-hidden>
+          <div className="flex min-w-0 max-w-full items-center gap-2 rounded-full border border-line bg-surface py-1 pl-3 pr-1.5 shadow-card">
+            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success/50 motion-reduce:hidden" />
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-success" />
             </span>
-            <span className="text-sm text-ink-muted">Active session</span>
-            <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-xs text-ink" title={session.sessionId ?? ''}>
+            <span className="sr-only">Active session</span>
+            <code className="font-mono text-xs font-medium text-ink" title={session.sessionId ?? ''}>
               {shortId(session.sessionId)}
             </code>
             <Badge tone="primary">{session.sessionMode}</Badge>
             {session.scenario && (
-              <span className="hidden truncate text-sm text-ink-muted lg:inline" title={session.scenario}>
-                {session.scenario}
-              </span>
+              <Tooltip content={session.scenario} side="bottom" wrap>
+                <span tabIndex={0} className="hidden max-w-[22rem] truncate pr-1.5 text-sm text-ink-muted outline-none lg:inline">
+                  {session.scenario}
+                </span>
+              </Tooltip>
             )}
-          </>
+          </div>
         ) : (
           <span className="text-sm text-ink-subtle">No active session</span>
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         {session.isSessionActive ? (
-          <Button variant="secondary" size="sm" icon={<LogOut className="h-3.5 w-3.5" aria-hidden />} onClick={() => setConfirmOpen(true)}>
+          <Button variant="danger" size="sm" icon={<LogOut className="h-3.5 w-3.5" aria-hidden />} onClick={() => setConfirmOpen(true)}>
             End session
           </Button>
         ) : (
@@ -77,13 +81,15 @@ export default function TopBar({ theme, onToggleTheme }: { theme: Theme; onToggl
             New session
           </Button>
         )}
+        <span className="mx-1 h-6 w-px bg-line" aria-hidden />
+        <ThemePicker />
         <button
           type="button"
-          onClick={onToggleTheme}
-          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          onClick={toggleDark}
+          aria-label={resolved === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink"
         >
-          {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
+          {resolved === 'dark' ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
         </button>
       </div>
 

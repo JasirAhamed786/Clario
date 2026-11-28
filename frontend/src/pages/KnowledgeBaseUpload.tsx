@@ -92,6 +92,8 @@ export default function KnowledgeBaseUpload() {
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<BookOpen className="h-5 w-5" />}
+        tone="blue"
         eyebrow="Setup"
         title="Knowledge base"
         description={`The ${brand} policy pack is seeded automatically. Add more ${brand} SOPs here; Clario retrieves them when coaching agents.`}
@@ -104,7 +106,7 @@ export default function KnowledgeBaseUpload() {
 
       <div className="grid gap-6 xl:grid-cols-5">
         <Card className="xl:col-span-2">
-          <CardHeader icon={<UploadCloud className="h-4 w-4" aria-hidden />} title="Add documents" description="PDF, TXT or Markdown · up to 10 MB each" />
+          <CardHeader icon={<UploadCloud className="h-4 w-4" aria-hidden />} tone="violet" title="Add documents" description="PDF, TXT or Markdown · up to 10 MB each" />
           <div className="space-y-4 p-5">
             <div
               onDragOver={(e) => {
@@ -182,6 +184,7 @@ export default function KnowledgeBaseUpload() {
         <Card className="xl:col-span-3">
           <CardHeader
             icon={<BookOpen className="h-4 w-4" aria-hidden />}
+            tone="blue"
             title="Documents"
             description={docs ? `${docs.length} documents · ${totalChunks} chunks indexed` : 'Loading…'}
           />
@@ -196,6 +199,8 @@ export default function KnowledgeBaseUpload() {
               </div>
             ) : docs.length === 0 ? (
               <EmptyState
+                illustration="docs"
+                tone="blue"
                 title="No documents yet"
                 description={`Restart the backend to auto-seed the ${brand} pack, or run "python -m scripts.seed_ecommerce_kb" from backend/.`}
               />

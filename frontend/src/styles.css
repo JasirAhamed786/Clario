@@ -2,81 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ─── Clario design tokens ───────────────────────────────────────────
-   RGB triplets so Tailwind opacity modifiers work (bg-primary/10).
-   Light is the primary theme; .dark is toggled on <html>.
-   All text/background pairs below meet WCAG AA (4.5:1) for body text. */
-:root {
-  color-scheme: light;
-  --c-canvas: 246 247 249;
-  --c-surface: 255 255 255;
-  --c-surface-muted: 241 243 246;
-  --c-surface-raised: 255 255 255;
-  --c-line: 226 230 236;
-  --c-line-strong: 203 210 220;
-  --c-ink: 15 23 42;
-  --c-ink-muted: 71 85 105;
-  --c-ink-subtle: 100 116 139;
-
-  --c-primary: 14 43 108; /* #0E2B6C navy */
-  --c-primary-hover: 10 33 84;
-  --c-primary-soft: 233 237 246;
-  --c-primary-fg: 255 255 255;
-  --c-primary-text: 14 43 108;
-
-  --c-accent: 13 148 136; /* restrained teal accent */
-  --c-accent-soft: 225 245 242;
-  --c-accent-text: 15 105 97;
-
-  --c-success: 22 163 74;
-  --c-success-soft: 230 246 236;
-  --c-success-text: 21 115 55;
-  --c-warning: 217 119 6;
-  --c-warning-soft: 254 243 224;
-  --c-warning-text: 146 64 14;
-  --c-danger: 220 38 38;
-  --c-danger-soft: 254 236 236;
-  --c-danger-text: 169 29 29;
-  --c-info: 37 99 235;
-  --c-info-soft: 232 240 254;
-  --c-info-text: 29 78 186;
-}
-
-.dark {
-  color-scheme: dark;
-  --c-canvas: 11 15 25;
-  --c-surface: 17 23 36;
-  --c-surface-muted: 24 31 46;
-  --c-surface-raised: 28 36 53;
-  --c-line: 39 48 66;
-  --c-line-strong: 58 70 92;
-  --c-ink: 236 240 246;
-  --c-ink-muted: 166 177 195;
-  --c-ink-subtle: 133 146 168;
-
-  --c-primary: 52 92 200; /* white text ≈ 5.6:1 */
-  --c-primary-hover: 66 106 214;
-  --c-primary-soft: 28 40 72;
-  --c-primary-fg: 255 255 255;
-  --c-primary-text: 160 186 245;
-
-  --c-accent: 45 190 175;
-  --c-accent-soft: 18 52 52;
-  --c-accent-text: 110 220 205;
-
-  --c-success: 52 199 110;
-  --c-success-soft: 20 50 34;
-  --c-success-text: 120 220 160;
-  --c-warning: 245 165 60;
-  --c-warning-soft: 58 42 18;
-  --c-warning-text: 250 196 120;
-  --c-danger: 245 101 101;
-  --c-danger-soft: 62 24 28;
-  --c-danger-text: 252 165 165;
-  --c-info: 96 150 250;
-  --c-info-soft: 24 38 70;
-  --c-info-text: 160 195 252;
-}
+/* Colour tokens live in themes.css (5 palettes × light/dark, generated and
+   AA-checked). <html data-theme="ocean|emerald|sunset|royal|graphite"> picks
+   the palette and the .dark class picks the variant. */
 
 @layer base {
   html,
@@ -94,7 +22,7 @@
     @apply font-display tracking-tight;
   }
   :focus-visible {
-    @apply outline-none ring-2 ring-primary ring-offset-2 ring-offset-canvas;
+    @apply outline-none ring-2 ring-focus ring-offset-2 ring-offset-canvas;
   }
 }
 
@@ -102,10 +30,25 @@
   .card {
     @apply rounded-xl border border-line bg-surface shadow-card;
   }
+  /* Interactive cards: lift + coloured top edge on hover. */
+  .card-hover {
+    @apply relative transition-[transform,box-shadow] duration-200;
+  }
+  .card-hover::before {
+    content: '';
+    @apply pointer-events-none absolute inset-x-0 top-0 h-[3px] rounded-t-xl opacity-0 transition-opacity duration-200;
+    background: rgb(var(--card-edge, var(--c-primary)));
+  }
+  .card-hover:hover {
+    @apply -translate-y-0.5 shadow-raised;
+  }
+  .card-hover:hover::before {
+    @apply opacity-100;
+  }
   .field {
     @apply w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm text-ink
       placeholder:text-ink-subtle transition-colors
-      focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25
+      focus:border-primary focus:outline-none focus:ring-2 focus:ring-focus/25
       disabled:cursor-not-allowed disabled:opacity-60;
   }
   .label {
@@ -122,6 +65,13 @@
     @apply absolute inset-0 -translate-x-full;
     background-image: linear-gradient(90deg, transparent, rgb(var(--c-surface) / 0.6), transparent);
     animation: shimmer 1.6s ease-in-out infinite;
+  }
+  /* Soft primary → accent wash used by hero banners and page headers. */
+  .hero-wash {
+    background-image:
+      radial-gradient(900px circle at 0% 0%, rgb(var(--c-primary) / 0.14), transparent 55%),
+      radial-gradient(700px circle at 100% 100%, rgb(var(--c-accent) / 0.16), transparent 55%),
+      linear-gradient(135deg, rgb(var(--c-primary-soft)), rgb(var(--c-surface)));
   }
 }
 
@@ -153,5 +103,8 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .card-hover:hover {
+    transform: none;
   }
 }

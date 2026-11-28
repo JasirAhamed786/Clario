@@ -29,6 +29,8 @@ export default function CoachingFeed() {
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={<Lightbulb className="h-5 w-5" />}
+        tone="green"
         eyebrow="Workspace"
         title="Coaching timeline"
         description={
@@ -48,7 +50,8 @@ export default function CoachingFeed() {
       {!s.sessionId ? (
         <Card>
           <EmptyState
-            icon={<Lightbulb className="h-5 w-5" aria-hidden />}
+            illustration="bulb"
+            tone="green"
             title="No active session"
             description="Start or load a session to see its coaching timeline."
             action={<Button onClick={() => navigate('/session')}>Start a session</Button>}
@@ -65,7 +68,8 @@ export default function CoachingFeed() {
       ) : items.length === 0 ? (
         <Card>
           <EmptyState
-            icon={<MessagesSquare className="h-5 w-5" aria-hidden />}
+            illustration="chat"
+            tone="green"
             title="No coaching yet"
             description="Coaching is generated after each analysed customer message."
             action={<Button onClick={() => navigate('/console')}>Open console</Button>}
@@ -75,8 +79,8 @@ export default function CoachingFeed() {
         <ol className="relative space-y-4 border-l border-line pl-6">
           {items.map((it) => (
             <li key={it.turn_index} className="relative">
-              <span className="absolute -left-[31px] top-5 h-3 w-3 rounded-full border-2 border-surface bg-primary" aria-hidden />
-              <Card as="article" className="p-5">
+              <span className="absolute -left-[31px] top-5 h-3 w-3 rounded-full border-2 border-surface bg-green" aria-hidden />
+              <Card as="article" stripe="green" className="p-5">
                 <div className="mb-3 flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs text-ink-subtle">Turn {it.turn_index}</span>
                   {it.intent && (
@@ -88,7 +92,7 @@ export default function CoachingFeed() {
                   <span className="font-medium text-ink">Customer:</span> {it.customer_message}
                 </p>
                 {it.coaching?.suggested_response && (
-                  <p className="mt-3 rounded-lg bg-surface-muted p-3 text-sm leading-relaxed text-ink">{it.coaching.suggested_response}</p>
+                  <p className="mt-3 rounded-lg border border-green/25 bg-green-soft/60 p-3 text-sm leading-relaxed text-ink">{it.coaching.suggested_response}</p>
                 )}
                 {it.coaching?.knowledge_gap && (
                   <p className="mt-2 text-xs text-warning-text">Knowledge gap: {it.coaching.knowledge_gap}</p>
