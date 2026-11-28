@@ -5,6 +5,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.core.domain import COMPANY_PROFILE, DEFAULT_SESSION, get_persona, get_scenario
 from app.services.mongo import mongo
 
 router = APIRouter(tags=["sessions"])
@@ -12,34 +13,76 @@ router = APIRouter(tags=["sessions"])
 
 class SessionCreateRequest(BaseModel):
     mode: Literal["Simulator", "Manual", "Replay"]
-    product_context: str = Field(..., min_length=1)
-    scenario: str = Field(..., min_length=1)
+    # Legacy free-text fields: still accepted, derived from the structured
+    # e-commerce fields below when omitted.
+    product_context: str | None = None
+    scenario: str | None = None
     persona: str | None = None
+    # E-commerce session fields (all optional, with sensible defaults).
+    product_category: str | None = None
+    order_value: float | None = Field(default=None, ge=0)
+    payment_method: str | None = None
+    scenario_preset: str | None = None
 
 
 class SessionCreateResponse(BaseModel):
     session_id: str
 
 
+def build_product_context(category: str, order_value: float, payment_method: str) -> str:
+    sym = COMPANY_PROFILE["currency_symbol"]
+    return f"{COMPANY_PROFILE['brand']} {category} order worth {sym}{order_value:,.0f}, paid via {payment_method}"
+
+
+def _ecommerce_fields(s: dict) -> dict:
+    """New optional fields; old sessions simply return None for them."""
+    return {
+        "product_category": s.get("product_category"),
+        "order_value": s.get("order_value"),
+        "payment_method": s.get("payment_method"),
+        "scenario_preset": s.get("scenario_preset"),
+    }
+
+
+def _iso(value) -> str:
+    return value.isoformat() if isinstance(value, dt.datetime) else str(value or "")
+
+
 @router.post("/sessions", response_model=SessionCreateResponse)
 def create_session(req: SessionCreateRequest):
     mongo.connect()
 
-    session_id = str(uuid4())
-    now = dt.datetime.utcnow()
+    category = req.product_category or DEFAULT_SESSION["product_category"]
+    order_value = req.order_value if req.order_value is not None else DEFAULT_SESSION["order_value"]
+    payment_method = req.payment_method or DEFAULT_SESSION["payment_method"]
 
+    preset = get_scenario(req.scenario_preset) if req.scenario_preset else None
+    if req.scenario_preset and not preset:
+        raise HTTPException(status_code=400, detail=f"Unknown scenario_preset '{req.scenario_preset}'")
+    if not preset and not (req.scenario and req.scenario.strip()):
+        preset = get_scenario(DEFAULT_SESSION["scenario_preset"])
+
+    persona = req.persona
+    p = get_persona(persona)
+    if p:
+        persona = p["label"]
+
+    session_id = str(uuid4())
     doc = {
         "_id": session_id,
         "mode": req.mode,
-        "product_context": req.product_context,
-        "scenario": req.scenario,
-        "persona": req.persona,
-        "created_at": now,
+        "product_context": (req.product_context or "").strip()
+        or build_product_context(category, order_value, payment_method),
+        "scenario": preset["label"] if preset else req.scenario.strip(),
+        "persona": persona,
+        "product_category": category,
+        "order_value": order_value,
+        "payment_method": payment_method,
+        "scenario_preset": preset["id"] if preset else None,
+        "created_at": dt.datetime.utcnow(),
         "status": "created",
     }
-
     mongo.sessions.insert_one(doc)
-
     return SessionCreateResponse(session_id=session_id)
 
 
@@ -51,51 +94,40 @@ class SessionDetailResponse(BaseModel):
     persona: str | None
     created_at: str
     status: str
+    product_category: str | None = None
+    order_value: float | None = None
+    payment_method: str | None = None
+    scenario_preset: str | None = None
 
 
-class SessionListItem(BaseModel):
-    session_id: str
-    mode: str
-    product_context: str
-    scenario: str
-    persona: str | None
-    created_at: str
-    status: str
+class SessionListItem(SessionDetailResponse):
+    pass
 
 
 class SessionListResponse(BaseModel):
     sessions: list[SessionListItem]
 
 
-@router.get("/sessions", response_model=SessionListResponse)
-def list_sessions(limit: int = 20):
-    """List the most recently created sessions (newest first).
-
-    Lets a user discover and verify the session IDs they have created
-    from the Session Configuration module.
-    """
-    mongo.connect()
-
-    limit = max(1, min(limit, 200))
-    docs = list(
-        mongo.sessions.find().sort("created_at", -1).limit(limit)
+def _to_detail(s: dict, cls=SessionDetailResponse):
+    return cls(
+        session_id=s["_id"],
+        mode=s.get("mode", ""),
+        product_context=s.get("product_context", "") or "",
+        scenario=s.get("scenario", "") or "",
+        persona=s.get("persona"),
+        created_at=_iso(s.get("created_at")),
+        status=s.get("status", "unknown"),
+        **_ecommerce_fields(s),
     )
 
-    sessions = []
-    for s in docs:
-        sessions.append(SessionListItem(
-            session_id=s["_id"],
-            mode=s.get("mode", ""),
-            product_context=s.get("product_context", ""),
-            scenario=s.get("scenario", ""),
-            persona=s.get("persona"),
-            created_at=s.get("created_at", "").isoformat()
-            if isinstance(s.get("created_at"), dt.datetime)
-            else str(s.get("created_at", "")),
-            status=s.get("status", "unknown"),
-        ))
 
-    return SessionListResponse(sessions=sessions)
+@router.get("/sessions", response_model=SessionListResponse)
+def list_sessions(limit: int = 20):
+    """List the most recently created sessions (newest first)."""
+    mongo.connect()
+    limit = max(1, min(limit, 200))
+    docs = list(mongo.sessions.find().sort("created_at", -1).limit(limit))
+    return SessionListResponse(sessions=[_to_detail(s, SessionListItem) for s in docs])
 
 
 class SessionMessage(BaseModel):
@@ -134,24 +166,9 @@ def get_session_messages(session_id: str):
 
 @router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
 def get_session(session_id: str):
-    """Retrieve an existing session by its ID.
-
-    Used by the Live Console to load a previously created session
-    from the Session Configuration module.
-    """
+    """Retrieve an existing session by its ID (old general-domain sessions included)."""
     mongo.connect()
-
     session = mongo.sessions.find_one({"_id": session_id})
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-
-    return SessionDetailResponse(
-        session_id=session["_id"],
-        mode=session.get("mode", ""),
-        product_context=session.get("product_context", ""),
-        scenario=session.get("scenario", ""),
-        persona=session.get("persona"),
-        created_at=session.get("created_at", "").isoformat() if isinstance(session.get("created_at"), dt.datetime) else str(session.get("created_at", "")),
-        status=session.get("status", "unknown"),
-    )
-
+    return _to_detail(session)
