@@ -206,6 +206,20 @@ export async function getSession(sessionId: string): Promise<SessionDetailRespon
   return res.json()
 }
 
+export interface SessionMessagesResponse {
+  session_id: string
+  messages: Array<{ role: 'agent' | 'customer'; content: string; turn_index: number }>
+}
+
+export async function getSessionMessages(sessionId: string): Promise<SessionMessagesResponse> {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/messages`)
+  if (!res.ok) {
+    const errBody = await parseErrorBody(res)
+    throw new Error(`Failed to fetch session messages: ${errBody}`)
+  }
+  return res.json()
+}
+
 export async function uploadKnowledgeBase(file: File): Promise<UploadKnowledgeResponse> {
   const formData = new FormData()
   formData.append('file', file)

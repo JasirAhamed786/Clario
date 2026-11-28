@@ -8,10 +8,8 @@ pydantic==2.8.2
 pydantic-settings==2.4.0
 python-multipart==0.0.9
 pypdf==5.1.0
-chromadb==0.5.5
-# Note: chromadb may require native hnswlib for fastest search.
-# If MSVC is unavailable, installation of chroma-hnswlib can fail.
-# In that case, we can switch to a pure-Python alternative or instruct you to install MSVC Build Tools.
+chromadb==1.0.20
+# chromadb 1.x ships prebuilt wheels (no chroma-hnswlib / MSVC Build Tools needed on Windows).
 
 sentence-transformers==3.0.1
 

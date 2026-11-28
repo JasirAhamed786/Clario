@@ -80,11 +80,16 @@ def upload_knowledge(
         raise HTTPException(status_code=400, detail="Only PDF, .txt, and .md files are supported")
 
     raw_bytes = file.file.read()
-    text = rag_service.extract_text_from_bytes(raw_bytes, suffix=suffix)
+    try:
+        text = rag_service.extract_text_from_bytes(raw_bytes, suffix=suffix)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not read file: {e}")
     if not text.strip():
         raise HTTPException(status_code=400, detail="Uploaded file contained no extractable text")
 
     chunks = rag_service.chunk_text(text)
+    if not chunks:
+        raise HTTPException(status_code=400, detail="Uploaded file contained no extractable text")
     embeddings = rag_service.embed_chunks(chunks)
 
     chunk_count = rag_service.store_in_chroma(

@@ -112,11 +112,14 @@ def run_simulator_agent(
         ).sort("turn_index", 1)
         conversation_history = list(conversation_history_cursor)
 
+    # Carry frustration forward from the most recent message that has one
+    # (customer messages). The last history item is usually the agent message
+    # just inserted, which never carries a frustration_level.
     current_frustration = 35
-    if conversation_history:
-        last_msg = conversation_history[-1]
-        if last_msg.get("frustration_level") is not None:
-            current_frustration = last_msg.get("frustration_level")
+    for msg in reversed(conversation_history or []):
+        if msg.get("frustration_level") is not None:
+            current_frustration = msg["frustration_level"]
+            break
 
     frustration_adjustment = _get_frustration_adjustment(user_agent_message, current_frustration)
     baseline_frustration = max(0, min(100, current_frustration + frustration_adjustment))

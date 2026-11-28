@@ -98,6 +98,40 @@ def list_sessions(limit: int = 20):
     return SessionListResponse(sessions=sessions)
 
 
+class SessionMessage(BaseModel):
+    role: str
+    content: str
+    turn_index: int
+
+
+class SessionMessagesResponse(BaseModel):
+    session_id: str
+    messages: list[SessionMessage]
+
+
+@router.get("/sessions/{session_id}/messages", response_model=SessionMessagesResponse)
+def get_session_messages(session_id: str):
+    """Return a session's persisted messages ordered by turn, so the Live
+    Console can restore history when loading an existing session."""
+    mongo.connect()
+
+    if not mongo.sessions.find_one({"_id": session_id}):
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    docs = mongo.messages.find({"session_id": session_id}).sort("turn_index", 1)
+    return SessionMessagesResponse(
+        session_id=session_id,
+        messages=[
+            SessionMessage(
+                role=d.get("role", ""),
+                content=d.get("content", ""),
+                turn_index=d.get("turn_index", 0),
+            )
+            for d in docs
+        ],
+    )
+
+
 @router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
 def get_session(session_id: str):
     """Retrieve an existing session by its ID.

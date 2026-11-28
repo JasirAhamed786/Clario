@@ -74,7 +74,26 @@ def start_simulator(req: SimulatorStartRequest):
     effective_scenario = session.get("scenario") or req.scenario
     effective_persona = session.get("persona") or req.persona
 
-# Fast session start: call the simulator agent DIRECTLY (ONE LLM call)
+    # Idempotent: if this session already has its opening customer message
+    # (turn 0), return it instead of generating and storing a new one. This
+    # keeps reloading an existing session non-destructive.
+    existing_opening = mongo.messages.find_one({
+        "session_id": req.session_id,
+        "turn_index": 0,
+        "role": "customer",
+    })
+    if existing_opening:
+        return {
+            "session_id": req.session_id,
+            "thread_id": thread_id,
+            "messages": [{
+                "role": "customer",
+                "content": existing_opening.get("content", ""),
+                "turn_index": 0,
+            }],
+        }
+
+    # Fast session start: call the simulator agent DIRECTLY (ONE LLM call)
     # instead of the full 5-agent pipeline. The full pipeline is only needed
     # once a turn is submitted (/conversation/turn). Previously this endpoint
     # ran the entire pipeline just to produce a welcome message, which made
@@ -86,8 +105,9 @@ def start_simulator(req: SimulatorStartRequest):
         scenario=effective_scenario,
         persona=effective_persona,
         user_agent_message="",
-        turn_index=0,
-        conversation_history=None,
+        # The agent returns turn_index + 1, so -1 makes the opening message turn 0.
+        turn_index=-1,
+        conversation_history=[],
     )
 
     customer_msg = sim_result.get(
@@ -96,18 +116,24 @@ def start_simulator(req: SimulatorStartRequest):
     )
     frustration_level = sim_result.get("internal_frustration_level", 35)
 
-    # NOTE: We do NOT persist this welcome message to MongoDB here. Doing so
-    # produced DUPLICATE/garbage customer message documents (one from
-    # start_simulator at turn 1, another from the first /conversation/turn at
-    # turn 1). The single writer for customer messages is /conversation/turn;
-    # the welcome message is returned to the frontend for display and then the
-    # first turn persists the real flow.
-    first_turn_index = sim_result.get("turn_index", 1)
+    # Turn convention: opening customer message = turn 0; afterwards agent
+    # messages are N and the simulated customer reply is N + 1. Persisting the
+    # opening at turn 0 keeps it ordered first and can't collide with the first
+    # /conversation/turn writes (agent 1, customer 2).
+    mongo.messages.insert_one({
+        "_id": str(uuid4()),
+        "session_id": req.session_id,
+        "turn_index": 0,
+        "role": "customer",
+        "content": customer_msg,
+        "created_at": dt.datetime.utcnow(),
+        "frustration_level": frustration_level,
+    })
 
     welcome = {
         "role": "customer",
         "content": customer_msg,
-        "turn_index": first_turn_index,
+        "turn_index": 0,
     }
 
     return {
@@ -125,6 +151,11 @@ def simulator_message(req: SimulatorTurnRequest):
         raise HTTPException(status_code=400, detail="user_message must not be empty")
 
     now = dt.datetime.utcnow()
+
+    # Validate the session before writing anything (avoids orphan messages).
+    session = mongo.sessions.find_one({"_id": req.session_id})
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
 
     # 1. Persist the human agent's message
     existing_agent = mongo.messages.find_one({
@@ -151,15 +182,8 @@ def simulator_message(req: SimulatorTurnRequest):
         mongo.messages.find({"session_id": req.session_id}).sort("turn_index", 1)
     )
 
-    session = mongo.sessions.find_one({"_id": req.session_id})
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    # 4. Run the pipeline (NOT skipping the simulator) so IT generates and persists
-    #    the fresh customer message as the single writer. This removes the dead
-    #    SSE-era read-path that used to grab a "pre-written" customer message and
-    #    fall back to the hardcoded "I need assistance." default — that default was
-    #    never written by anything anymore and produced stale/dummy text (Bug B).
+    # 4. Run the pipeline (NOT skipping the simulator) so it generates the fresh
+    #    customer message; it is persisted below.
     pipeline_result = run_pipeline(
         session_id=req.session_id,
         mode=session.get("mode", "Simulator"),
@@ -184,6 +208,27 @@ def simulator_message(req: SimulatorTurnRequest):
         "internal_frustration_level",
         intent_sent.get("frustration_score", 30) if intent_sent else 30,
     )
+
+    # 5. Persist the simulated customer reply (idempotent), mirroring
+    #    /conversation/turn so this endpoint no longer loses data.
+    if actual_customer_message and not mongo.messages.find_one({
+        "session_id": req.session_id,
+        "turn_index": customer_turn_index,
+        "role": "customer",
+    }):
+        mongo.messages.insert_one({
+            "_id": str(uuid4()),
+            "session_id": req.session_id,
+            "turn_index": customer_turn_index,
+            "role": "customer",
+            "content": actual_customer_message,
+            "created_at": now,
+            "intent_sentiment_result": intent_sent,
+            "knowledge_result": knowledge,
+            "coaching_result": pipeline_result.get("coaching"),
+            "escalation_result": pipeline_result.get("escalation"),
+            "frustration_level": current_frustration,
+        })
 
     return {
         "session_id": req.session_id,

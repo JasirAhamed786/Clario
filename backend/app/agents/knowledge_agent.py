@@ -122,9 +122,8 @@ def run_knowledge_agent(
             "note": "no relevant knowledge found",
         }
 
-        # Save to MongoDB
-        _save_knowledge_result(session_id, turn_index, result)
-
+        # Persistence is handled by the routers (conversation.py / replay.py),
+        # which know the correct message document for this result.
         return result
 
     # Use Gemini to explain relevance of each result
@@ -149,9 +148,6 @@ def run_knowledge_agent(
         "turn_index": turn_index,
         "results": out_results,
     }
-
-    # Save to MongoDB
-    _save_knowledge_result(session_id, turn_index, result)
 
     return result
 
@@ -228,29 +224,4 @@ Output JSON with an "explanations" array containing exactly {len(chunks)} senten
     ][:len(chunks)]
 
 
-def _save_knowledge_result(
-    session_id: str,
-    turn_index: int,
-    result: dict,
-):
-    """Save the knowledge result to the most recent customer message in MongoDB.
-
-    Finds the latest customer message for this session+turn and updates
-    its knowledge_result field.
-    """
-    try:
-        mongo.messages.update_one(
-            {
-                "session_id": session_id,
-                "turn_index": turn_index,
-                "role": "customer",
-            },
-            {
-                "$set": {
-                    "knowledge_result": result,
-                }
-            },
-        )
-    except Exception as e:
-        print(f"[knowledge_agent] Failed to save knowledge result to MongoDB: {e}")
 

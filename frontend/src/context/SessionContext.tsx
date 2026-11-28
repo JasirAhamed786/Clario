@@ -9,6 +9,7 @@ import {
   createSession,
   startSimulator,
   getSession,
+  getSessionMessages,
   conversationTurn,
   uploadReplayTranscript as apiUploadReplayTranscript,
   replayNext,
@@ -232,6 +233,12 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
         isSessionActive: true,
         messages: action.messages,
         turnStatus: 'idle',
+        // Next turn index = highest persisted turn + 1 (0 for an empty
+        // session). In Simulator mode the opening customer message is turn 0,
+        // so the first agent reply is turn 1 and its customer reply turn 2.
+        turnCount: action.messages.length
+          ? Math.max(...action.messages.map(m => m.turnIndex)) + 1
+          : 0,
       }
 
 case 'AGENT_MESSAGE_SENT':
@@ -519,11 +526,18 @@ function mapCoaching(raw: any): CoachingSuggestion | null {
   const coachingTips = raw.coaching_tips?.length
     ? raw.coaching_tips
     : (raw.communication_tips ?? [])
+  // The backend sends coaching_tips as an alias of communication_tips; drop
+  // the duplicate so the Coaching Feed doesn't render the same tips twice.
+  const commTips: string[] | undefined = raw.communication_tips
+  const sameTips =
+    Array.isArray(commTips) &&
+    commTips.length === coachingTips.length &&
+    commTips.every((t: string, i: number) => t === coachingTips[i])
   return {
     coaching_tips: coachingTips,
     suggested_response: raw.suggested_response ?? '',
     tone_feedback: raw.tone_feedback,
-    communication_tips: raw.communication_tips,
+    communication_tips: sameTips ? undefined : commTips,
     confidence: raw.confidence,
   }
 }
@@ -818,10 +832,18 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
         try {
           const sessionDetail: SessionDetailResponse = await getSession(sessionId.trim())
 
-          let threadId = ''
-          let firstMessages: ChatMessage[] = []
+          // Restore persisted history instead of regenerating the conversation.
+          const history = await getSessionMessages(sessionDetail.session_id)
+          let threadId = `local-${Date.now()}`
+          let firstMessages: ChatMessage[] = history.messages.map(m => ({
+            role: m.role,
+            content: m.content,
+            turnIndex: m.turn_index,
+          }))
 
-          if (sessionDetail.mode === 'Simulator') {
+          // Only a brand-new Simulator session needs an opening message
+          // generated (the backend call is idempotent for turn 0 anyway).
+          if (sessionDetail.mode === 'Simulator' && firstMessages.length === 0) {
             const simResult = await startSimulator({
               session_id: sessionDetail.session_id,
               mode: sessionDetail.mode,
@@ -839,8 +861,6 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
                   turnIndex: firstMsg.turn_index,
                 }]
               : []
-          } else {
-            threadId = `local-${Date.now()}`
           }
 
           dispatch({

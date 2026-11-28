@@ -61,19 +61,32 @@ class RAGService:
         """Chunk into ~300-500 words with overlap."""
         # Normalize whitespace
         text = re.sub(r"\s+", " ", text).strip()
+        if not text:
+            return []
         words = text.split(" ")
 
         target_words = 380
         overlap_words = 60
         step = max(1, target_words - overlap_words)
 
+        # Short document: keep it whole rather than dropping it entirely.
+        if len(words) <= target_words:
+            return [text]
+
         chunks: list[str] = []
+        last_end = 0
         for start in range(0, len(words), step):
+            if start >= len(words) or last_end >= len(words):
+                break
             end = min(len(words), start + target_words)
             chunk_words = words[start:end]
-            if len(chunk_words) < min_words:
-                continue
-            chunks.append(" ".join(chunk_words))
+            if len(chunk_words) < min_words and chunks:
+                # Short tail: merge the words not already covered into the
+                # previous chunk instead of losing them.
+                chunks[-1] = chunks[-1] + " " + " ".join(words[last_end:end])
+            else:
+                chunks.append(" ".join(chunk_words))
+            last_end = end
 
         return chunks
 
@@ -98,6 +111,12 @@ class RAGService:
         Returns:
             Number of chunks stored.
         """
+        if not chunks:
+            return 0
+
+        # Re-uploading the same file replaces its chunks instead of duplicating them.
+        self.shared_collection.delete(where={"source_document": filename})
+
         upload_date = dt.datetime.utcnow().isoformat()
 
         # Generate unique IDs with a prefix to avoid collisions across uploads
