@@ -43,7 +43,7 @@ Output STRICT JSON only:
 {{
   "escalation_risk": 0,
   "reasoning": ["1-3 short, specific reasons"],
-  "triggers": ["mandatory trigger names that apply, or empty"],
+  "triggers": ["names copied EXACTLY from the mandatory trigger list above, or empty"],
   "recommended_tier": "Tier 1 | Tier 2 | Supervisor | Grievance Officer",
   "recommended_action": "short, actionable next step for the agent"
 }}"""

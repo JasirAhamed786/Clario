@@ -44,7 +44,7 @@ def _strip_placeholders(text: str) -> str:
         return text
     text = _PLACEHOLDER_RE.sub("", text)
     text = re.sub(r"\bSN-X{3,}\b", "your order", text)
-    text = re.sub(r"\bTKT-X{3,}\b", "your ticket", text)
+    text = re.sub(r"\s*\(?\bTKT-X{3,}\b\)?", "", text)
     text = re.sub(r"^(Hi|Hello|Hey|Dear)\s*,", r"\1,", text, flags=re.IGNORECASE)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\s+([,.!?])", r"\1", text)
@@ -77,6 +77,11 @@ Grounding rules:
 - The reply must be ready to send: use the customer's real name only if it appears in the conversation,
   otherwise greet without a name. Never output template placeholders such as {{name}}, [Customer Name] or
   SN-XXXXXXX; if the order ID is unknown, ask for it.
+- Never invent ticket IDs, reference numbers, tracking numbers or dates. Reuse an ID only if it already
+  appears in the conversation; otherwise say a ticket will be raised and its ID shared.
+- Offer goodwill credit only when it is warranted (repeat contact, a missed SLA, a damaged/wrong item) and at
+  most once per conversation; do not repeat the offer every turn.
+- Use the payment method from the session context when quoting refund timelines.
 - For out_of_scope messages, suggest a polite, friendly redirect back to {brand()} orders and shopping help.
 
 {INJECTION_GUARD}
