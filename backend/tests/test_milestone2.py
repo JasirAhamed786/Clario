@@ -1,7 +1,7 @@
 """
 test_milestone2.py
 
-Milestone 2 Test Script
+Milestone 2 live smoke script (NOT collected by pytest: needs Atlas + API keys)
 
 Tests the 3 real agents:
 1. Simulator Agent: generates realistic customer messages for 3 scenarios
@@ -18,7 +18,7 @@ How to run:
 Prerequisites:
 - MongoDB running with MONGODB_URI in backend/.env
 - GROQ_API_KEY and GEMINI_API_KEY in backend/.env (optional — fallbacks work)
-- sample_faq.txt uploaded via Knowledge Base Upload (for knowledge tests)
+- ShopNest knowledge pack seeded (python -m scripts.seed_ecommerce_kb)
 """
 
 import json
@@ -237,7 +237,7 @@ def test_knowledge_agent():
     """Test the Knowledge Agent with multi-topic queries.
 
     IMPORTANT: For this test to work, you must have uploaded a knowledge base
-    document (e.g. sample_faq.txt) via the Knowledge Base Upload page first.
+    pack (python -m scripts.seed_ecommerce_kb) first.
     """
     print_header("TEST 3: Knowledge Recommendation Agent — Multi-Topic")
 
