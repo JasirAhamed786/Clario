@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, StatTile, type Tone, type Trend } from '../components/ui'
+import { Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, StatTile, toneColor, type Tone, type Trend } from '../components/ui'
 import { chartColor } from '../lib/theme'
 import { getAnalyticsDashboard, type AnalyticsData } from '../services/api'
 
@@ -119,7 +119,7 @@ export default function Analytics() {
             <YAxis domain={[0, 100]} tick={axis} />
             <RTooltip contentStyle={tooltipStyle} />
             <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Line type="monotone" dataKey="average_frustration" name="Avg frustration" stroke={chartColor(3)} strokeWidth={2.5} connectNulls />
+            <Line type="monotone" dataKey="average_frustration" name="Avg frustration" stroke={toneColor('amber')} strokeWidth={2.5} connectNulls />
             <Line type="monotone" dataKey="resolution_score" name="Quality score" stroke={chartColor(2)} strokeWidth={2.5} connectNulls />
           </LineChart>
         </ChartCard>
@@ -130,7 +130,7 @@ export default function Analytics() {
             <XAxis type="number" allowDecimals={false} tick={axis} />
             <YAxis type="category" dataKey="trigger" width={190} tick={axis} tickFormatter={short(28)} interval={0} />
             <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgb(var(--c-surface-muted))' }} />
-            <Bar dataKey="count" name="Reports" fill={chartColor(5)} radius={[0, 4, 4, 0]} />
+            <Bar dataKey="count" name="Reports" fill={toneColor('red')} radius={[0, 4, 4, 0]} />
           </BarChart>
         </ChartCard>
 

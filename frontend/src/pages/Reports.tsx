@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Activity, BookX, ClipboardList, FileText, Lightbulb, RefreshCw, ShieldAlert } from 'lucide-react'
-import { chartColor } from '../lib/theme'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Meter, PageHeader, Skeleton, cn, type Tone } from '../components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Meter, PageHeader, Skeleton, cn, toneColor, type Tone } from '../components/ui'
 import { getReports, type ReportDoc } from '../services/api'
 import { formatDate, humanize, scoreTone, shortId } from '../lib/format'
 
@@ -184,7 +183,7 @@ function ReportDetail({ r }: { r: ReportDoc }) {
                     formatter={(v: number, _n, item) => [`${v}/100 · ${item.payload.sentiment ?? ''}`, 'Frustration']}
                     labelFormatter={(t) => `Turn ${t}`}
                   />
-                  <Line type="monotone" dataKey="score" stroke={chartColor(1)} strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
+                  <Line type="monotone" dataKey="score" stroke={toneColor('amber')} strokeWidth={2.5} dot={{ r: 3 }} connectNulls />
                 </LineChart>
               </ResponsiveContainer>
             </div>

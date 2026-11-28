@@ -133,6 +133,14 @@ Open `http://localhost:5173`. The backend URL comes from `VITE_API_BASE_URL` (de
 
 ---
 
+## Themes
+
+Pick a colour theme from the palette icon in the top bar: **Ocean** (default), **Emerald**, **Sunset**, **Royal** or **Graphite**, each with Light, Dark or System appearance. The choice is saved in the browser. `?theme=sunset&mode=dark` opens the app in a given theme.
+
+Colours are CSS variables in `frontend/src/themes.css`. After editing a palette, run `node scripts/check-contrast.mjs` (from `frontend/`) to re-check WCAG AA for every theme.
+
+---
+
 ## Knowledge base
 
 - `knowledge_base/ecommerce/01_…15_*.md`: 15 ShopNest policy/SOP documents (orders, shipping, delays, returns, refunds, exchanges, damaged items, payments, COD, cancellation, coupons and membership, account security, warranty, escalation matrix).
