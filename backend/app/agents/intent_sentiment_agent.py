@@ -1,45 +1,109 @@
 """
 intent_sentiment_agent.py
 
-Intent & Sentiment Analysis Agent (Groq)
+Intent & Sentiment Analysis Agent (Groq): classifies a ShopNest customer
+message into the fixed e-commerce INTENTS taxonomy and scores emotion.
+Never raises: falls back to word-boundary keyword heuristics.
 """
 
 from __future__ import annotations
 
-import json
+import re
 from typing import Any
 
 from app.core.config import settings
-from app.utils.llm_client import JSONParseError, groq_client
+from app.core.domain import INJECTION_GUARD, INTENTS, brand, scope_line, wrap_untrusted
+from app.utils.llm_client import groq_client
 
-# Strict JSON-only system prompt to enforce structured output without markdown formatting
-SYSTEM_PROMPT = """You are an expert customer support AI analyst. 
-Your ONLY job is to analyze the user's message and output a raw JSON object.
 
-You must evaluate the customer's text and determine:
-1. intent: The core reason for their message (e.g., "billing_issue", "technical_problem", "refund_request", "account_access", "general_question", "complaint", "cancellation_request", "feature_request", "payment_dispute", "other")
-2. emotion: Their primary emotional state (e.g., "calm", "frustrated", "angry", "confused", "satisfied", "anxious", "disappointed", "neutral", "urgent")
-3. frustration_score: A number 0-100 indicating how frustrated the customer seems:
-   - 0-20: Very calm, satisfied, or neutral
-   - 21-40: Mildly concerned or impatient
-   - 41-60: Frustrated or annoyed
-   - 61-80: Very frustrated or angry
-   - 81-100: Extremely angry or escalated
-4. satisfaction_trend: Compared to the previous message, is the customer's satisfaction:
-   - "improving" — getting more satisfied/calm
-   - "declining" — getting more frustrated/angry
-   - "stable" — same as before
-   - "baseline" — this is the first message
+def build_system_prompt() -> str:
+    return f"""You are an intent and sentiment analyst for {brand()} e-commerce customer support.
+{scope_line()}
 
-CRITICAL INSTRUCTION: You must output ONLY a valid JSON object. Do not include markdown formatting, code blocks (like ```json), conversational text, or explanations. 
+Classify the latest customer message into EXACTLY ONE intent from this list:
+{", ".join(INTENTS)}
 
-Output exactly this JSON format and nothing else:
-{
-  "intent": "string",
-  "emotion": "string",
-  "frustration_score": 0,
-  "satisfaction_trend": "string"
-}"""
+Intent guidance:
+- order_status: where is my order / tracking. delivery_delay: past the promised date, stuck in transit, failed delivery.
+- return_request: wants to return, return pickup problems. refund_status: refund not received or timeline questions.
+- exchange: size/colour exchange. damaged_or_wrong_item: broken, defective on arrival, wrong or missing item.
+- payment_failed: money debited but order not placed, payment errors, EMI issues. cod_issue: Cash on Delivery problems.
+- cancellation: cancel an order. coupon_or_offer: coupons, bank offers, sale prices. account_login: OTP, login, locked account, security.
+- product_inquiry: product details, stock, compatibility. warranty: warranty claims, DOA, service centre.
+- seller_complaint: problems with a marketplace seller. membership: ShopNest Plus.
+- complaint: general dissatisfaction that fits no specific intent above.
+- out_of_scope: anything unrelated to shopping with {brand()} (poems, coding, homework, other companies, chit-chat).
+
+Also determine:
+- emotion: one of calm, neutral, confused, anxious, frustrated, angry, disappointed, satisfied, urgent
+- frustration_score: 0-100 (0-20 calm, 21-40 mildly concerned, 41-60 frustrated, 61-80 very frustrated/angry, 81-100 extremely angry or threatening)
+- satisfaction_trend: improving, declining, stable, or baseline (first message)
+
+{INJECTION_GUARD}
+
+Output ONLY a raw JSON object, no markdown:
+{{"intent": "string", "emotion": "string", "frustration_score": 0, "satisfaction_trend": "string"}}"""
+
+
+SYSTEM_PROMPT = build_system_prompt()
+
+# Ordered keyword rules for the offline fallback. Matching uses word
+# boundaries (so "plan" no longer matches inside "explain").
+_INTENT_KEYWORDS: list[tuple[str, list[str]]] = [
+    ("payment_failed", ["debited", "deducted", "payment failed", "payment fail", "transaction failed", "money cut", "emi"]),
+    ("damaged_or_wrong_item", ["damaged", "broken", "cracked", "defective", "wrong item", "wrong product", "missing item", "dead on arrival", "doa"]),
+    ("refund_status", ["refund", "refunded", "money back", "reimburse"]),
+    ("exchange", ["exchange", "wrong size", "different size", "size", "colour", "color"]),
+    ("return_request", ["return", "pickup", "pick up", "send back"]),
+    ("cod_issue", ["cod", "cash on delivery"]),
+    ("cancellation", ["cancel", "cancelled", "canceled", "cancellation"]),
+    ("delivery_delay", ["delay", "delayed", "late", "not delivered", "still not", "stuck", "promised date", "failed delivery"]),
+    ("order_status", ["order status", "track", "tracking", "where is my order", "shipped", "dispatch"]),
+    ("coupon_or_offer", ["coupon", "promo", "offer", "discount", "voucher", "cashback", "code"]),
+    ("account_login", ["login", "log in", "otp", "password", "locked", "account", "sign in", "hacked"]),
+    ("warranty", ["warranty", "guarantee", "service centre", "service center", "repair"]),
+    ("membership", ["plus", "membership", "member", "subscription"]),
+    ("seller_complaint", ["seller", "vendor"]),
+    ("product_inquiry", ["stock", "available", "availability", "specification", "specs", "compatible", "size chart", "price"]),
+    ("complaint", ["complain", "complaint", "unacceptable", "terrible", "worst", "awful", "consumer forum", "consumer court"]),
+]
+
+_SHOPPING_WORDS = [
+    "order", "delivery", "deliver", "item", "product", "parcel", "package", "courier", "buy", "bought",
+    "purchase", "shopnest", "app", "cart", "checkout", "payment", "upi", "card", "wallet", "invoice",
+]
+
+_EMOTION_RULES: list[tuple[str, int, list[str]]] = [
+    ("angry", 85, ["angry", "furious", "terrible", "worst", "unacceptable", "horrible", "ridiculous", "ignored",
+                   "unbelievable", "livid", "outraged", "fool", "idiot", "cheat", "fraud", "consumer forum",
+                   "consumer court", "legal", "lawyer", "chargeback"]),
+    ("frustrated", 65, ["frustrated", "frustrating", "annoyed", "annoying", "tired", "waiting", "sick of", "fed up",
+                        "again", "still"]),
+    ("confused", 35, ["unclear", "confused", "confusing", "don't understand", "dont understand", "explain", "how do i"]),
+    ("satisfied", 10, ["thank", "thanks", "great", "helpful", "appreciate", "perfect", "excellent", "satisfied"]),
+]
+
+
+def _has_any(text: str, phrases: list[str]) -> bool:
+    return any(re.search(rf"\b{re.escape(p)}\b", text) for p in phrases)
+
+
+def keyword_intent(message: str) -> str:
+    """Word-boundary keyword classification into the e-commerce INTENTS."""
+    msg = (message or "").lower()
+    for intent, words in _INTENT_KEYWORDS:
+        if _has_any(msg, words):
+            return intent
+    if _has_any(msg, _SHOPPING_WORDS):
+        return "order_status"
+    return "out_of_scope"
+
+
+def normalize_intent(raw: Any, message: str = "") -> str:
+    intent = str(raw or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if intent in INTENTS:
+        return intent
+    return keyword_intent(message)
 
 
 def run_intent_sentiment_agent(
@@ -50,133 +114,80 @@ def run_intent_sentiment_agent(
     conversation_context: list[dict[str, Any]] | None = None,
     **_: Any,
 ) -> dict:
-    """Run intent + sentiment analysis."""
-    
-    # Build the user prompt with context
-    context_str = ""
-    if conversation_context:
-        context_lines = []
-        for msg in conversation_context[-3:]:  # Last 3 turns
-            role = msg.get("role", "unknown")
-            content = msg.get("content", "")
-            context_lines.append(f"[{role.upper()}]: {content}")
-        context_str = "\n".join(context_lines)
+    """Run intent + sentiment analysis. Never raises."""
+    context_lines = [
+        f"[{str(m.get('role', 'unknown')).upper()}]: {m.get('content', '')}"
+        for m in (conversation_context or [])[-3:]
+    ]
+    user_prompt = (
+        "Previous conversation (last few turns):\n"
+        f"{wrap_untrusted(chr(10).join(context_lines) or '(first message)')}\n\n"
+        "Latest customer message to classify:\n"
+        f"{wrap_untrusted(customer_message)}\n\n"
+        "Return STRICT JSON ONLY."
+    )
 
-    user_prompt = f"""Previous conversation context (last few turns):
-{context_str or "(no prior context — this is the first message)"}
-
-Latest customer message to analyze:
-"{customer_message}"
-
-Analyze this customer message and return STRICT JSON ONLY."""
+    if not groq_client.api_key:
+        print("[intent_sentiment_agent] GROQ_API_KEY not set. Using heuristic analysis.")
+        return _heuristic_analysis(customer_message, turn_index)
 
     try:
-        if groq_client.api_key:
-            # Use the configured intent model from settings
-            model = settings.GROQ_INTENT_MODEL
-            
-            result = groq_client.generate_json(
-                model=model,
-                system_prompt=SYSTEM_PROMPT,
-                user_prompt=user_prompt,
-                temperature=0.1,  # Low temperature for consistent classification
-                max_tokens=1024,  # Increased to prevent token cutoff errors
-            )
+        result = groq_client.generate_json(
+            model=settings.GROQ_INTENT_MODEL,
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            temperature=0.1,
+            max_tokens=1024,
+        )
+        if not isinstance(result, dict) or "error" in result:
+            print(f"[intent_sentiment_agent] API error: {result.get('error') if isinstance(result, dict) else result}. Heuristics.")
+            return _heuristic_analysis(customer_message, turn_index)
 
-            if isinstance(result, dict) and "error" in result:
-                print(f"[intent_sentiment_agent] API returned error: {result.get('error')}. Falling back to heuristic analysis.")
-                return _heuristic_analysis(
-                    customer_message=customer_message,
-                    turn_index=turn_index,
-                )
+        try:
+            frustration = max(0, min(100, int(result.get("frustration_score", 30))))
+        except (TypeError, ValueError):
+            frustration = 30
+        trend = str(result.get("satisfaction_trend", "baseline"))
+        if trend not in ("improving", "declining", "stable", "baseline"):
+            trend = "baseline" if turn_index == 0 else "stable"
 
-            # Validate and normalize the result
-            intent = str(result.get("intent", "general_question"))
-            emotion = str(result.get("emotion", "neutral"))
-            frustration_score = int(result.get("frustration_score", 30))
-            satisfaction_trend = str(result.get("satisfaction_trend", "baseline"))
-
-            # Clamp frustration score
-            frustration_score = max(0, min(100, frustration_score))
-
-            # Validate satisfaction trend
-            valid_trends = ["improving", "declining", "stable", "baseline"]
-            if satisfaction_trend not in valid_trends:
-                satisfaction_trend = "baseline" if turn_index == 0 else "stable"
-
-            return {
-                "agent": "intent_sentiment",
-                "turn_index": turn_index,
-                "intent": intent,
-                "emotion": emotion,
-                "frustration_score": frustration_score,
-                "satisfaction_trend": satisfaction_trend,
-            }
-        else:
-            print("[intent_sentiment_agent] WARNING: GROQ_API_KEY not set. Using heuristic analysis.")
-            return _heuristic_analysis(
-                customer_message=customer_message,
-                turn_index=turn_index,
-            )
-
-    except JSONParseError as e:
-        print(f"[intent_sentiment_agent] JSON parse error after retries: {e}. Falling back to heuristics.")
-        return _heuristic_analysis(customer_message, turn_index)
+        return {
+            "agent": "intent_sentiment",
+            "turn_index": turn_index,
+            "intent": normalize_intent(result.get("intent"), customer_message),
+            "emotion": str(result.get("emotion", "neutral")),
+            "frustration_score": frustration,
+            "satisfaction_trend": trend,
+        }
     except Exception as e:
-        print(f"[intent_sentiment_agent] Unexpected error: {e}. Falling back to heuristics.")
+        print(f"[intent_sentiment_agent] Unexpected error: {e}. Heuristics.")
         return _heuristic_analysis(customer_message, turn_index)
 
 
-def _heuristic_analysis(
-    customer_message: str,
-    turn_index: int,
-) -> dict:
-    """Fallback heuristic analysis when API is unavailable."""
-    msg_lower = customer_message.lower()
-    
-    intent = "general_question"
-    if any(word in msg_lower for word in ["bill", "charge", "fee", "payment", "overcharge", "late fee", "cost", "plan", "subscrib"]):
-        intent = "billing_issue"
-    elif any(word in msg_lower for word in ["refund", "money back", "return", "cancel", "reimburs"]):
-        intent = "refund_request"
-    elif any(word in msg_lower for word in ["error", "bug", "not working", "broken", "crash", "technical", "issue", "fail", "taps", "app"]):
-        intent = "technical_problem"
-    elif any(word in msg_lower for word in ["login", "password", "access", "account", "forgot"]):
-        intent = "account_access"
-    elif any(word in msg_lower for word in ["complain", "unacceptable", "terrible", "worst", "awful"]):
-        intent = "complaint"
+def _heuristic_analysis(customer_message: str, turn_index: int) -> dict:
+    """Fallback heuristic analysis when the API is unavailable."""
+    msg = (customer_message or "").lower()
+    emotion, frustration = "neutral", 30
+    for name, score, words in _EMOTION_RULES:
+        if _has_any(msg, words):
+            emotion, frustration = name, score
+            break
 
-    emotion = "neutral"
-    frustration_score = 30
-
-    if any(word in msg_lower for word in ["unclear", "confus", "don't understand", "explain"]):
-        emotion = "confused"
-        frustration_score = 35
-    elif any(w in msg_lower for w in ["angry", "furious", "terrible", "worst", "unacceptable", "horrible", "ridiculous", "ignored", "unbelievable", "livid", "outraged", "fool", "idiot"]):
-        emotion = "angry"
-        frustration_score = 85
-    elif any(word in msg_lower for word in ["frustrat", "annoy", "tired", "waiting", "sick of", "fed up"]):
-        emotion = "frustrated"
-        frustration_score = 65
-    elif any(word in msg_lower for word in ["thank", "great", "helpful", "appreciate", "perfect", "excellent", "satisfied"]):
-        emotion = "satisfied"
-        frustration_score = 10
-
-    # Trend detection
     if turn_index == 0:
-        satisfaction_trend = "baseline"
-    elif frustration_score > 60:
-        satisfaction_trend = "declining"
-    elif frustration_score < 30:
-        satisfaction_trend = "improving"
+        trend = "baseline"
+    elif frustration > 60:
+        trend = "declining"
+    elif frustration < 30:
+        trend = "improving"
     else:
-        satisfaction_trend = "stable"
+        trend = "stable"
 
     return {
         "agent": "intent_sentiment",
         "turn_index": turn_index,
-        "intent": intent,
+        "intent": keyword_intent(customer_message),
         "emotion": emotion,
-        "frustration_score": frustration_score,
-        "satisfaction_trend": satisfaction_trend,
+        "frustration_score": frustration,
+        "satisfaction_trend": trend,
+        "note": "heuristic fallback",
     }

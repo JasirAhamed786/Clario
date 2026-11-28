@@ -210,11 +210,21 @@ class GeminiClient:
             from google.genai import types
             client = self._get_client()
             full_prompt = f"{system_prompt}\n\n{user_prompt}" if system_prompt else user_prompt
-            response = client.models.generate_content(
-                model=model,
-                contents=full_prompt,
-                config=types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_tokens),
-            )
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=full_prompt,
+                    config=types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_tokens),
+                )
+            except Exception as e:
+                # Mirror the Groq client: transient errors are retried with
+                # exponential backoff via _retry_with_backoff.
+                err = str(e).lower()
+                if any(k in err for k in ("429", "rate limit", "resource_exhausted", "503", "unavailable", "overloaded")):
+                    raise RateLimitError(f"Gemini transient error: {e}")
+                raise LLMError(f"Gemini API error: {e}")
+            if not response.text:
+                raise LLMError("Empty response from Gemini")
             return response.text
 
         try:

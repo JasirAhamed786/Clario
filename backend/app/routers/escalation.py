@@ -1,49 +1,34 @@
-"""escalation.py (stub routes)
-
-Milestone 3: Escalation Risk Detection and Alert Module
-
-TODO: Milestone 3 - Replace with pipeline output + persistence.
-"""
+"""escalation.py: escalation alerts across sessions, built from persisted turns."""
 
 from __future__ import annotations
 
-from typing import Any, Literal
-
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 from app.services.mongo import mongo
-
 
 router = APIRouter(tags=["escalation"])
 
 
-class EscalationAlert(BaseModel):
-    session_id: str
-    risk: Literal["low", "medium", "high"]
-    score: float
-    reasons: list[str]
-
-
-class EscalationAlertsResponse(BaseModel):
-    alerts: list[EscalationAlert]
-
-
-@router.get("/escalation/alerts", response_model=EscalationAlertsResponse)
-def get_escalation_alerts():
+@router.get("/escalation/alerts")
+def get_escalation_alerts(min_level: str = "medium", limit: int = 50):
+    """Medium/high escalation results on customer messages, newest first."""
     mongo.connect()
-
-    return EscalationAlertsResponse(
-        alerts=[
-            {
-                "session_id": "mock-session-id",
-                "risk": "medium",
-                "score": 0.62,
-                "reasons": [
-                    "Customer sentiment indicates dissatisfaction.",
-                    "Billing dispute intent may require verification.",
-                ],
-            }
-        ]
-    )
-
+    levels = ["high"] if min_level == "high" else ["medium", "high"]
+    docs = mongo.messages.find(
+        {"role": "customer", "escalation_result.risk_level": {"$in": levels}}
+    ).sort("created_at", -1).limit(max(1, min(limit, 200)))
+    alerts = []
+    for d in docs:
+        e = d.get("escalation_result") or {}
+        risk = e.get("escalation_risk", 0)
+        alerts.append({
+            "session_id": d.get("session_id"),
+            "turn_index": d.get("turn_index", 0),
+            "risk": e.get("risk_level", "low"),
+            "score": risk,
+            "reasons": e.get("reasoning", []),
+            "recommended_action": e.get("recommended_action"),
+            "recommended_tier": e.get("recommended_tier"),
+            "customer_message": d.get("content", ""),
+        })
+    return {"alerts": alerts}

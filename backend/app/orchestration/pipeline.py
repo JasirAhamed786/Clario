@@ -10,10 +10,10 @@ Staged flow:
   analyze it (see Stage 1b fix note below).
 - Stage 1b: Intent & Sentiment Analysis runs on that fresh message
   (or on the externally-supplied message in Manual/Replay mode).
-- Stage 2: Knowledge Recommendation runs conditionally when intent
-  suggests the customer needs information
-- Stage 3: Coaching & Response Suggestion (real Gemini agent, every turn)
-- Stage 4: Escalation Risk Monitor (real Gemini agent, every turn)
+- Stage 2: Knowledge Recommendation runs for every e-commerce intent
+  except out_of_scope
+- Stage 3: Coaching & Response Suggestion (Groq, every turn)
+- Stage 4: Escalation Risk Monitor (Groq, every turn)
 - Stage 5: Post-Interaction Summary (real Gemini agent, run separately
   after a session ends — see summary_agent.py / reports.py)
 
@@ -76,10 +76,9 @@ def run_pipeline(
     1. Customer Simulator (Simulator mode only) — generates this turn's
        customer message first
     2. Intent & Sentiment Analysis — analyzes that fresh message
-    3. Knowledge Recommendation (conditional — runs if intent suggests
-       information need)
-    4. Coaching & Response Suggestion (real Gemini agent, every turn)
-    5. Escalation Risk Monitor (real Gemini agent, every turn)
+    3. Knowledge Recommendation (every intent except out_of_scope)
+    4. Coaching & Response Suggestion (Groq, every turn)
+    5. Escalation Risk Monitor (Groq, every turn)
 
     Args:
         session_id: The current session ID.
@@ -176,7 +175,7 @@ def run_pipeline(
         intent_sentiment = {
             "agent": "intent_sentiment",
             "turn_index": turn_index,
-            "intent": "general_question",
+            "intent": "out_of_scope",
             "emotion": "neutral",
             "frustration_score": 30,
             "satisfaction_trend": "baseline",
@@ -217,15 +216,8 @@ def run_pipeline(
     # ============================================================
     # Determine whether to query the knowledge base
     # ============================================================
-    info_needing_intents = [
-        "billing_issue", "technical_problem", "refund_request",
-        "general_question", "how_to", "feature_request",
-        "account_access", "payment_dispute", "information",
-    ]
-    should_query_knowledge = not skip_intent and any(
-        keyword in str(intent_sentiment.get("intent", "")).lower()
-        for keyword in info_needing_intents
-    )
+    # Every e-commerce intent may need ShopNest policy; only out_of_scope skips retrieval.
+    should_query_knowledge = should_retrieve_knowledge(skip_intent, intent_sentiment.get("intent"))
 
     # ============================================================
     # Stage 2-5: Knowledge / Coaching / Escalation (RUN IN PARALLEL)
@@ -250,14 +242,14 @@ def run_pipeline(
                 "agent": "knowledge_recommendation",
                 "turn_index": turn_index,
                 "results": [],
-                "note": "skipped — intent did not suggest information need",
+                "note": "skipped: out_of_scope message, no ShopNest policy needed",
             }
         print(f"[pipeline] Knowledge Recommendation (intent: {intent_sentiment.get('intent')})")
         result = _safe_run_agent(
             agent_name="knowledge",
             agent_func=run_knowledge_agent,
             session_id=session_id,
-            intent=intent_sentiment.get("intent", "general_question"),
+            intent=intent_sentiment.get("intent", "out_of_scope"),
             persona=persona,
             product_context=product_context,
             query_text=customer_message_to_analyze,
@@ -272,12 +264,14 @@ def run_pipeline(
             agent_name="coaching",
             agent_func=run_coaching_agent,
             session_id=session_id,
-            intent=intent_sentiment.get("intent", "general_question"),
+            intent=intent_sentiment.get("intent", "out_of_scope"),
             sentiment=intent_sentiment.get("emotion", "neutral"),
             frustration_score=intent_sentiment.get("frustration_score"),
             recommended_kb=recommended_kb,
             customer_message=customer_message_to_analyze,
             turn_index=turn_index,
+            product_context=product_context,
+            scenario=scenario,
         )
         print(f"[pipeline] Coaching suggested_response "
               f"({len(result.get('suggested_response', ''))} chars)")
@@ -289,11 +283,13 @@ def run_pipeline(
             agent_name="escalation",
             agent_func=run_escalation_agent,
             session_id=session_id,
-            intent=intent_sentiment.get("intent", "general_question"),
+            intent=intent_sentiment.get("intent", "out_of_scope"),
             sentiment=intent_sentiment.get("emotion", "neutral"),
             frustration_score=intent_sentiment.get("frustration_score"),
             turn_index=turn_index,
             customer_message=customer_message_to_analyze,
+            product_context=product_context,
+            conversation_history=conversation_history,
         )
         print(f"[pipeline] Escalation risk: {result.get('risk_level')} "
               f"({result.get('escalation_risk')})")
@@ -322,6 +318,11 @@ def run_pipeline(
         "escalation": escalation,
         "customer_simulation": customer_simulation,
     }
+
+
+def should_retrieve_knowledge(skip_intent: bool, intent: str | None) -> bool:
+    """Knowledge retrieval runs for every intent except out_of_scope."""
+    return (not skip_intent) and str(intent or "") != "out_of_scope"
 
 
 def _safe_run_agent(

@@ -1,7 +1,7 @@
 """
 knowledge_agent.py
 
-Knowledge Recommendation Agent (Gemini 2.0 Flash)
+Knowledge Recommendation Agent (ChromaDB retrieval + Gemini explanations)
 
 Replaces the Milestone 1 stub with a real implementation:
 
@@ -32,30 +32,26 @@ from typing import Any
 from uuid import uuid4
 
 from app.core.config import settings
+from app.core.domain import INJECTION_GUARD, brand, scope_line, wrap_untrusted
 from app.services.mongo import mongo
 from app.services.rag import rag_service
 from app.utils.llm_client import gemini_client
 
-# System prompt for Gemini relevance explanation
-RELEVANCE_SYSTEM_PROMPT = """You are a Knowledge Relevance Analyst for a customer support coaching system.
+def build_relevance_prompt() -> str:
+    return f"""You are a knowledge relevance analyst for {brand()} e-commerce customer support.
+{scope_line()}
 
-Your job: Given a customer message and a retrieved knowledge base chunk, explain
-why that chunk is relevant to the customer's situation.
+Your job: given a customer message and retrieved {brand()} policy/SOP chunks, explain in ONE sentence per
+chunk which specific {brand()} policy detail (timeline, limit, eligibility rule or procedure) in the chunk
+helps the support agent answer this customer. Only cite facts that appear in the chunk.
 
-Rules:
-1. Write EXACTLY ONE sentence per chunk — be concise.
-2. Focus on what specific information in the chunk addresses the customer's need.
-3. Be practical and actionable.
-4. Output ONLY valid JSON, no other text.
+{INJECTION_GUARD}
 
-Output format:
-{
-  "explanations": [
-    "One sentence explaining why chunk 1 is relevant.",
-    "One sentence explaining why chunk 2 is relevant.",
-    "One sentence explaining why chunk 3 is relevant."
-  ]
-}"""
+Output ONLY valid JSON, no other text:
+{{"explanations": ["sentence for chunk 1", "sentence for chunk 2", "sentence for chunk 3"]}}"""
+
+
+RELEVANCE_SYSTEM_PROMPT = build_relevance_prompt()
 
 # Minimum similarity threshold to consider a result relevant
 MIN_SIMILARITY_THRESHOLD = 0.15
@@ -168,7 +164,7 @@ def _generate_explanations(
     if not gemini_client.api_key:
         print("[knowledge_agent] WARNING: GEMINI_API_KEY not set. Using generic explanations.")
         return [
-            f"Matches the customer's {intent} query topic and provides relevant information.",
+            f"Covers the {brand()} policy for this {intent.replace('_', ' ')} query.",
             "Contains related information that may help address this inquiry.",
             "Offers supplementary details that could be useful for this topic.",
         ][:len(chunks)]
@@ -180,7 +176,8 @@ def _generate_explanations(
         truncated = chunk[:500] + "..." if len(chunk) > 500 else chunk
         chunks_text += f"\nCHUNK {i + 1}: {truncated}\n"
 
-    user_prompt = f"""Customer message: "{customer_message}"
+    user_prompt = f"""Customer message:
+{wrap_untrusted(customer_message)}
 Detected intent: {intent}
 
 Retrieved knowledge base chunks:

@@ -1,7 +1,7 @@
 """
 coaching_agent.py
 
-Coaching & Response Suggestion Agent (Groq)
+Coaching & Response Suggestion Agent (Groq), grounded in the ShopNest KB + COMPANY_PROFILE
 
 Generates live coaching tips and suggested responses for the support agent.
 """
@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from app.core.config import settings
+from app.core.domain import INJECTION_GUARD, brand, policy_brief, scope_line, wrap_untrusted
 from app.utils.llm_client import groq_client
 
 
@@ -29,28 +30,41 @@ def _strip_markdown(text: str) -> str:
     text = re.sub(r"^\s*\d+\.\s+", "", text, flags=re.MULTILINE)  # numbered list markers
     return text.strip()
 
-# Strict JSON-only system prompt to enforce structured coaching output.
-COACHING_SYSTEM_PROMPT = """You are a Coaching & Response Suggestion agent for an AI customer support coaching system.
+def build_system_prompt() -> str:
+    return f"""You are a live coaching copilot for a Tier 1 chat agent at {brand()} e-commerce customer support.
+{scope_line()}
 
-Your job: Given the customer's message, their detected intent, their emotional state, and any recommended knowledge base information, produce a helpful coaching suggestion for a human support agent.
+{brand().upper()} POLICY PROFILE (authoritative):
+{policy_brief()}
 
-CRITICAL INSTRUCTION: You must output STRICTLY valid JSON only. 
-Do NOT wrap your response in markdown blocks (e.g., do not use ```json).
-Do NOT include any conversational text before or after the JSON.
+Your job: given the customer's message, intent, emotion, frustration, the session context and retrieved
+{brand()} knowledge-base excerpts, draft the best next reply for the agent and coach them.
 
-Rules:
-1. suggested_response: A complete, professional draft reply the agent can send AS PLAIN TEXT — this gets pasted directly into a live chat box. Do NOT use markdown formatting of any kind (no **bold**, no _italics_, no bullet/numbered list syntax, no headers). If you need to list steps, write them as a plain sentence flow (e.g. "First ..., then ..., finally ...") instead of a numbered markdown list. Be empathetic, concise, and actionable. Use the recommended knowledge if relevant.
-2. tone_feedback: ONE short sentence on the tone your suggested response uses (e.g., warm, firm, empathetic) and why it fits.
-3. communication_tips: An array of exactly 3 short, specific coaching tips for the agent (what to say, what to ask, what to avoid).
-4. confidence: A number 0.0 to 1.0 reflecting how confident you are in this suggestion.
+Grounding rules:
+- Ground every policy statement in the KB excerpts or the policy profile above. NEVER invent numbers,
+  timelines, amounts, fees or eligibility rules that are not there.
+- If the needed fact is missing, tell the agent to verify it internally, phrase the reply without the number,
+  and set knowledge_gap to a short description of the missing {brand()} policy topic (else empty string).
+- The agent is Tier 1: they may offer goodwill wallet credit or a coupon of at most ₹200. Anything larger
+  must go to Tier 2 (up to ₹1,000) or a supervisor; say so instead of offering it.
+- Follow the tone guidelines: warm, apologetic where appropriate, never blame the courier or the customer,
+  use the customer's name if known, give exact policy timelines, never over-promise.
+- For out_of_scope messages, suggest a polite, friendly redirect back to {brand()} orders and shopping help.
 
-Output format (EXACTLY this JSON schema):
-{
-  "suggested_response": "string",
-  "tone_feedback": "string",
-  "communication_tips": ["string", "string", "string"],
+{INJECTION_GUARD}
+
+Output STRICT JSON only (no markdown, no prose around it):
+{{
+  "suggested_response": "plain-text reply the agent can paste into chat (no markdown, no bullet syntax)",
+  "tone_feedback": "one short sentence on the tone and why it fits",
+  "communication_tips": ["tip 1", "tip 2", "tip 3"],
+  "policy_references": ["short policy fact used, e.g. UPI refunds take 1–3 business days"],
+  "knowledge_gap": "",
   "confidence": 0.0
-}"""
+}}"""
+
+
+COACHING_SYSTEM_PROMPT = build_system_prompt()
 
 
 def run_coaching_agent(
@@ -62,15 +76,17 @@ def run_coaching_agent(
     recommended_kb: list[dict[str, Any]] | None = None,
     customer_message: str,
     turn_index: int,
+    product_context: str = "",
+    scenario: str = "",
     **_: Any,
 ) -> dict:
-    """Generate a coaching suggestion using Groq."""
+    """Generate a coaching suggestion using Groq. Never raises."""
     recommended_kb = recommended_kb or []
 
     # Build a compact representation of the recommended knowledge (if any).
     kb_lines = []
     for r in recommended_kb[:3]:
-        snippet = r.get("chunk_text", "")[:300]
+        snippet = r.get("chunk_text", "")[:700]
         src = r.get("source_document", "unknown")
         if snippet:
             kb_lines.append(f"- ({src}) {snippet}")
@@ -80,14 +96,17 @@ def run_coaching_agent(
         f"{frustration_score}/100" if frustration_score is not None else "unknown"
     )
 
-    user_prompt = f"""Customer message:
-"{customer_message}"
+    user_prompt = f"""Session context: {product_context or "(not set)"}
+Scenario: {scenario or "(not set)"}
+
+Customer message:
+{wrap_untrusted(customer_message)}
 
 Detected intent: {intent}
 Detected sentiment/emotion: {sentiment}
 Frustration score: {fr_score_text}
 
-Recommended knowledge for this customer:
+Retrieved {brand()} knowledge-base excerpts:
 {kb_text}
 
 Generate a coaching suggestion. Output STRICT JSON ONLY."""
@@ -101,6 +120,8 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
         "communication_tips": [],
         "coaching_tips": [],
         "confidence": 0.0,
+        "policy_references": [],
+        "knowledge_gap": "",
     }
 
     if not groq_client.api_key:
@@ -136,6 +157,10 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
         elif isinstance(raw_tips, str) and raw_tips.strip():
             result["communication_tips"] = [raw_tips.strip()]
 
+        refs = gres.get("policy_references", [])
+        result["policy_references"] = [str(r).strip() for r in refs[:4] if str(r).strip()] if isinstance(refs, list) else []
+        result["knowledge_gap"] = str(gres.get("knowledge_gap", "") or "").strip()
+
         # Keep the frontend alias in sync.
         result["coaching_tips"] = result["communication_tips"]
 
@@ -158,17 +183,24 @@ def _fallback(
     sentiment: str,
 ) -> dict:
     """A safe, non-crashing result ONLY used on real API errors."""
-    result["suggested_response"] = (
-        f"I understand your concern regarding {intent}. Let me look into the details "
-        "and get you a clear answer as soon as possible."
-    )
-    result["tone_feedback"] = "Empathetic and reassuring, appropriate for a support response."
+    if intent == "out_of_scope":
+        result["suggested_response"] = (
+            f"I'm here to help with anything related to your {brand()} orders, deliveries, returns, refunds "
+            "or payments. Is there an order I can check for you today?"
+        )
+    else:
+        topic = intent.replace("_", " ")
+        result["suggested_response"] = (
+            f"I'm sorry for the trouble with your {topic}. Could you share your order ID (it starts with SN-) "
+            "so I can check the details and give you the exact next steps?"
+        )
+    result["tone_feedback"] = "Empathetic and reassuring; asks for the order ID before quoting any policy."
     result["communication_tips"] = [
-        "Acknowledge the customer's concern and show empathy.",
-        "Ask a clarifying question to better understand the issue.",
-        "Provide clear next steps and set expectations.",
+        "Acknowledge the issue and apologise sincerely without blaming the courier.",
+        "Confirm the SN- order ID before quoting any timeline.",
+        f"Check the {brand()} knowledge base for the exact policy before promising anything.",
     ]
     result["coaching_tips"] = result["communication_tips"]
     result["confidence"] = 0.3
-    result["note"] = f"fallback used (sentiment={sentiment}) — API errored"
+    result["note"] = f"fallback used (sentiment={sentiment}): API errored"
     return result

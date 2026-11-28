@@ -61,6 +61,9 @@ def generate_report(session_id: str):
         "coaching_recommendations": report_data.get("coaching_recommendations"),
         "escalation_triggers": report_data.get("escalation_triggers"),
         "knowledge_gaps": report_data.get("knowledge_gaps"),
+        "rubric_scores": report_data.get("rubric_scores", {}),
+        "is_fallback": bool(report_data.get("is_fallback", False)),
+        "note": report_data.get("note"),
         "total_turns": len([m for m in messages if m.get("role") == "customer"]),
         "updated_at": now,
     }

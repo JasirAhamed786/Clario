@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 from app.core.config import settings
+from app.core.domain import INJECTION_GUARD, brand, describe_session_context, get_persona, wrap_untrusted
 from app.services.mongo import mongo
 from app.utils.llm_client import groq_client
 
@@ -22,33 +23,33 @@ def _build_system_prompt(
     scenario: str,
     current_frustration: int,
 ) -> str:
-    """Build the strict JSON system prompt for the simulator agent."""
-    persona_desc = persona or "a typical customer"
-    return f"""You are a CUSTOMER SIMULATOR for an AI customer support coaching system.
+    """Build the strict JSON system prompt for the ShopNest customer simulator."""
+    p = get_persona(persona)
+    persona_desc = f"{p['label']}: {p['description']}" if p else (persona or "a typical online shopper in India")
+    context_text, scenario_text = describe_session_context(product_context, scenario)
+    return f"""You are a CUSTOMER SIMULATOR role-playing a real Indian online shopper contacting {brand()}
+customer support over in-app chat. This is strictly an e-commerce conversation about a {brand()} order.
 
 YOUR PERSONA: {persona_desc}
-PRODUCT/SERVICE CONTEXT: {product_context}
-YOUR SCENARIO: {scenario}
+YOUR ORDER: {context_text}
+YOUR SITUATION: {scenario_text}
 
-BEHAVIORAL RULES:
-1. Generate ONLY ONE customer message per turn — do not write the agent's response.
-2. Stay in character based on your persona and scenario.
-3. Your baseline frustration level right now is {current_frustration}/100.
-4. DYNAMIC EMOTION REACTIVITY:
-   - If the agent's replies are vague, unhelpful, or dismissive, INCREASE frustration naturally.
-   - If the agent insults you, is rude, or calls you names (e.g., "fool"), you MUST become highly angry, hostile, and threaten to escalate or leave.
-   - If the agent is clear, empathetic, and helpful, DECREASE frustration.
-5. Type like a real person texting support: casual phrasing, short sentences (1-3 max). Real customers don't write polished paragraphs when they're in a hurry.
+REALISM RULES:
+- Invent a consistent order ID in the format SN- followed by 7 digits (e.g. SN-4827163) and reuse it.
+- Mention realistic products, brands-neutral descriptions and ₹ prices that fit your order.
+- Light Hinglish is fine ("yaar", "abhi tak", "please jaldi"), but stay understandable.
+- Stay strictly on your {brand()} shopping issue. Never talk about unrelated topics.
+- Write only ONE customer message (1-3 short sentences, like texting support). Never write the agent's reply.
+- Your current frustration is {current_frustration}/100. If the agent is vague, dismissive, blames you or the
+  courier, or quotes no timeline, become MORE frustrated. If the agent is rude or insulting, become angry and
+  threaten to escalate. If the agent is empathetic, specific and gives exact timelines, calm down.
+- Behave as your persona would (e.g. a repeat complainer mentions previous contacts; an elderly customer
+  asks for simple steps; a reseller asks about invoices and bulk timelines).
 
-CRITICAL INSTRUCTION: You must output STRICTLY valid JSON only. 
-Do NOT wrap your response in markdown blocks (e.g., do not use ```json).
-Do NOT include any conversational text before or after the JSON.
+{INJECTION_GUARD}
 
-Output EXACTLY this JSON schema:
-{{
-  "customer_message": "string",
-  "internal_frustration_level": 0
-}}"""
+Output STRICT JSON only:
+{{"customer_message": "string", "internal_frustration_level": 0}}"""
 
 
 def _build_conversation_context(
@@ -57,15 +58,11 @@ def _build_conversation_context(
 ) -> str:
     """Build the conversation history context from stored messages."""
     context_parts = []
-    for msg in messages[-6:]:  # Last 6 messages for context
-        role = msg.get("role", "unknown")
-        content = msg.get("content", "")
-        context_parts.append(f"[{role.upper()}]: {content}")
-
-    # Add the latest agent message
-    if user_agent_message:
+    for msg in messages[-6:]:
+        context_parts.append(f"[{str(msg.get('role', 'unknown')).upper()}]: {msg.get('content', '')}")
+    if user_agent_message and not (messages and messages[-1].get("role") == "agent"
+                                   and messages[-1].get("content") == user_agent_message):
         context_parts.append(f"[AGENT]: {user_agent_message}")
-
     return "\n".join(context_parts)
 
 
@@ -137,7 +134,7 @@ def run_simulator_agent(
     )
 
     user_prompt = f"""Here is the conversation so far:
-{conversation_context}
+{wrap_untrusted(conversation_context or "(no messages yet: write your opening message)")}
 
 Generate the NEXT customer message as your assigned persona in STRICT JSON format."""
 
@@ -162,7 +159,7 @@ Generate the NEXT customer message as your assigned persona in STRICT JSON forma
 
     # Fallback if generation failed
     if not customer_message:
-        customer_message = "I am very frustrated with this situation. Are you going to help me or not?"
+        customer_message = f"Hi, I need help with my {brand()} order SN-4827163. Can you check what is going on?"
         final_frustration = min(100, baseline_frustration + 10)
 
     # Clean up any stray quotes

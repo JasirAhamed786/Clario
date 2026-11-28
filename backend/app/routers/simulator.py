@@ -11,14 +11,11 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.agents.simulator_agent import run_simulator_agent
-from app.core.config import settings
 from app.orchestration.pipeline import run_pipeline
 from app.services.mongo import mongo
-from app.utils.llm_client import groq_client
 
 router = APIRouter(tags=["simulator"])
 
@@ -112,7 +109,7 @@ def start_simulator(req: SimulatorStartRequest):
 
     customer_msg = sim_result.get(
         "customer_message",
-        "Hi, I need some help with an issue I'm having.",
+        "Hi, I need help with my ShopNest order.",
     )
     frustration_level = sim_result.get("internal_frustration_level", 35)
 
@@ -240,93 +237,3 @@ def simulator_message(req: SimulatorTurnRequest):
         "knowledge": knowledge,
         "frustration_level": current_frustration,
     }
-
-
-@router.get("/simulator/stream/{session_id}")
-async def stream_simulator_message(
-    session_id: str,
-    agent_message: str = "",
-    turn_index: int = 0,
-):
-    mongo.connect()
-
-    session = mongo.sessions.find_one({"_id": session_id})
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    conversation_history = list(
-        mongo.messages.find({"session_id": session_id}).sort("turn_index", 1)
-    )
-
-    persona = session.get("persona")
-    product_context = session.get("product_context", "")
-    scenario = session.get("scenario", "")
-    current_frustration = 35
-
-    if conversation_history:
-        last_msg = conversation_history[-1]
-        last_frustration = last_msg.get("frustration_level")
-        if last_frustration is not None:
-            current_frustration = last_frustration
-
-    system_prompt = (
-        f"You are a CUSTOMER SIMULATOR. Your persona: {persona or 'a typical customer'}. "
-        f"Product: {product_context}. Scenario: {scenario}. "
-        f"Frustration: {current_frustration}/100. "
-        f"Generate ONE realistic customer message. Be natural and in character."
-    )
-
-    context_lines = []
-    for msg in conversation_history[-6:]:
-        context_lines.append(f"[{msg.get('role', 'unknown').upper()}]: {msg.get('content', '')}")
-    if agent_message:
-        context_lines.append(f"[AGENT]: {agent_message}")
-
-    user_prompt = "Conversation:\n" + "\n".join(context_lines) + "\n\nGenerate next customer message:"
-
-    async def generate():
-        collected_message = ""
-        
-        if groq_client.api_key:
-            try:
-                for token in groq_client.generate_stream(
-                    model=settings.GROQ_SIMULATOR_MODEL,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    temperature=0.8,
-                    max_tokens=512,
-                ):
-                    collected_message += token
-                    yield f"data: {token}\n\n"
-            except Exception as e:
-                yield f"data: [Error: {e}]\n\n"
-        else:
-            fallback = "I'm having trouble with this issue. Can you please help me understand what's going on?"
-            collected_message = fallback
-            for char in fallback:
-                yield f"data: {char}\n\n"
-                import asyncio
-                await asyncio.sleep(0.05)
-
-        if collected_message:
-            mongo.messages.insert_one({
-                "_id": str(uuid4()),
-                "session_id": session_id,
-                "turn_index": turn_index + 1,
-                "role": "customer",
-                "content": collected_message.strip(),
-                "created_at": dt.datetime.utcnow(),
-                "frustration_level": current_frustration,
-            })
-
-        yield "data: [DONE]\n\n"
-
-    return StreamingResponse(
-        generate(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
