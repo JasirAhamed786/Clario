@@ -134,6 +134,13 @@ class SessionMessage(BaseModel):
     role: str
     content: str
     turn_index: int
+    # Stored per-turn analysis (customer messages), so a reloaded console can
+    # restore its insights panel. Absent on older/agent messages.
+    created_at: str | None = None
+    intent_sentiment: dict | None = None
+    knowledge: dict | None = None
+    coaching: dict | None = None
+    escalation: dict | None = None
 
 
 class SessionMessagesResponse(BaseModel):
@@ -158,6 +165,12 @@ def get_session_messages(session_id: str):
                 role=d.get("role", ""),
                 content=d.get("content", ""),
                 turn_index=d.get("turn_index", 0),
+                # stored as naive UTC; mark it so browsers convert to local time
+                created_at=(_iso(d["created_at"]) + "Z") if isinstance(d.get("created_at"), dt.datetime) else None,
+                intent_sentiment=d.get("intent_sentiment_result") if d.get("role") == "customer" else None,
+                knowledge=d.get("knowledge_result") if d.get("role") == "customer" else None,
+                coaching=d.get("coaching_result") if d.get("role") == "customer" else None,
+                escalation=d.get("escalation_result") if d.get("role") == "customer" else None,
             )
             for d in docs
         ],

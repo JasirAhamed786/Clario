@@ -225,3 +225,27 @@ def test_seed_reset_only_clears_knowledge_docs(monkeypatch):
         assert getattr(fake_mongo, name).method_calls == [], f"{name} was touched"
     fake_mongo.db.drop_collection.assert_not_called()
     fake_mongo.client.drop_database.assert_not_called()
+
+
+# ─── Reply hygiene + context-aware retrieval ─────────────────────────
+
+def test_strip_placeholders():
+    from app.agents.coaching_agent import _strip_placeholders
+
+    assert _strip_placeholders("Hi {customer_name}, your refund is on the way.") == "Hi, your refund is on the way."
+    assert _strip_placeholders("Hi [Customer Name], order SN-XXXXXXX is late.") == "Hi, order your order is late."
+    assert _strip_placeholders("Hi Priya, SN-4827163 ships today.") == "Hi Priya, SN-4827163 ships today."
+
+
+def test_retrieval_query_adds_context_for_short_followups():
+    from app.orchestration.pipeline import build_retrieval_query
+
+    hist = [
+        {"role": "customer", "content": "I received a kettle instead of my mixer grinder"},
+        {"role": "agent", "content": "When was it delivered?"},
+        {"role": "customer", "content": "Yesterday evening."},
+    ]
+    q = build_retrieval_query("Yesterday evening.", hist)
+    assert "mixer grinder" in q and q.endswith("Yesterday evening.")
+    long = "My UPI payment was debited twice for order SN-1234567 but the app shows payment failed again"
+    assert build_retrieval_query(long, hist) == long

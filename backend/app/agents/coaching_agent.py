@@ -30,6 +30,27 @@ def _strip_markdown(text: str) -> str:
     text = re.sub(r"^\s*\d+\.\s+", "", text, flags=re.MULTILINE)  # numbered list markers
     return text.strip()
 
+
+_PLACEHOLDER_RE = re.compile(
+    r"\{[^{}\n]{0,40}\}|\[(?:customer(?:'s)?\s*)?name\]|\[customer\]|<\s*name\s*>",
+    re.IGNORECASE,
+)
+
+
+def _strip_placeholders(text: str) -> str:
+    """Remove template placeholders ({name}, [Customer Name], SN-XXXXXXX)
+    copied from KB snippets so the reply is safe to paste as-is."""
+    if not text:
+        return text
+    text = _PLACEHOLDER_RE.sub("", text)
+    text = re.sub(r"\bSN-X{3,}\b", "your order", text)
+    text = re.sub(r"\bTKT-X{3,}\b", "your ticket", text)
+    text = re.sub(r"^(Hi|Hello|Hey|Dear)\s*,", r"\1,", text, flags=re.IGNORECASE)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\s+([,.!?])", r"\1", text)
+    return text.strip()
+
+
 def build_system_prompt() -> str:
     return f"""You are a live coaching copilot for a Tier 1 chat agent at {brand()} e-commerce customer support.
 {scope_line()}
@@ -49,6 +70,13 @@ Grounding rules:
   must go to Tier 2 (up to ₹1,000) or a supervisor; say so instead of offering it.
 - Follow the tone guidelines: warm, apologetic where appropriate, never blame the courier or the customer,
   use the customer's name if known, give exact policy timelines, never over-promise.
+- If a KB excerpt seems to contradict the POLICY PROFILE, the POLICY PROFILE wins. In particular, damaged,
+  defective or wrong items reported within 48 hours are eligible for a free replacement OR a full refund.
+- Read the recent conversation: answer the customer's latest message in context, never ask again for
+  details they already gave (order ID, delivery date, photos), and keep facts consistent with earlier turns.
+- The reply must be ready to send: use the customer's real name only if it appears in the conversation,
+  otherwise greet without a name. Never output template placeholders such as {{name}}, [Customer Name] or
+  SN-XXXXXXX; if the order ID is unknown, ask for it.
 - For out_of_scope messages, suggest a polite, friendly redirect back to {brand()} orders and shopping help.
 
 {INJECTION_GUARD}
@@ -78,6 +106,7 @@ def run_coaching_agent(
     turn_index: int,
     product_context: str = "",
     scenario: str = "",
+    conversation_history: list[dict[str, Any]] | None = None,
     **_: Any,
 ) -> dict:
     """Generate a coaching suggestion using Groq. Never raises."""
@@ -86,7 +115,7 @@ def run_coaching_agent(
     # Build a compact representation of the recommended knowledge (if any).
     kb_lines = []
     for r in recommended_kb[:3]:
-        snippet = r.get("chunk_text", "")[:700]
+        snippet = r.get("chunk_text", "")[:1800]
         src = r.get("source_document", "unknown")
         if snippet:
             kb_lines.append(f"- ({src}) {snippet}")
@@ -96,10 +125,21 @@ def run_coaching_agent(
         f"{frustration_score}/100" if frustration_score is not None else "unknown"
     )
 
+    # Recent turns (excluding the message being analysed) for context.
+    history = [m for m in (conversation_history or []) if m.get("content")]
+    if history and history[-1].get("role") == "customer" and history[-1].get("content") == customer_message:
+        history = history[:-1]
+    history_text = "\n".join(
+        f"[{str(m.get('role', 'unknown')).upper()}]: {m.get('content', '')}" for m in history[-8:]
+    ) or "(start of conversation)"
+
     user_prompt = f"""Session context: {product_context or "(not set)"}
 Scenario: {scenario or "(not set)"}
 
-Customer message:
+Recent conversation:
+{wrap_untrusted(history_text)}
+
+Latest customer message (reply to this):
 {wrap_untrusted(customer_message)}
 
 Detected intent: {intent}
@@ -146,7 +186,7 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
             print("[coaching_agent] Empty suggested_response from LLM. Using fallback.")
             return _fallback(result, intent, sentiment)
 
-        result["suggested_response"] = _strip_markdown(suggested_response)
+        result["suggested_response"] = _strip_placeholders(_strip_markdown(suggested_response))
         result["tone_feedback"] = str(gres.get("tone_feedback", "")).strip()
 
         raw_tips = gres.get("communication_tips", [])

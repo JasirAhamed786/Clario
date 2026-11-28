@@ -252,7 +252,7 @@ def run_pipeline(
             intent=intent_sentiment.get("intent", "out_of_scope"),
             persona=persona,
             product_context=product_context,
-            query_text=customer_message_to_analyze,
+            query_text=build_retrieval_query(customer_message_to_analyze, conversation_history),
             turn_index=turn_index,
         )
         print(f"[pipeline] Knowledge: {len(result.get('results', []))} results found")
@@ -272,6 +272,7 @@ def run_pipeline(
             turn_index=turn_index,
             product_context=product_context,
             scenario=scenario,
+            conversation_history=conversation_history,
         )
         print(f"[pipeline] Coaching suggested_response "
               f"({len(result.get('suggested_response', ''))} chars)")
@@ -318,6 +319,18 @@ def run_pipeline(
         "escalation": escalation,
         "customer_simulation": customer_simulation,
     }
+
+
+def build_retrieval_query(message: str, history: list[dict[str, Any]] | None) -> str:
+    """Short follow-ups ("yesterday evening", "uploaded the photos") retrieve
+    poorly on their own, so prepend the previous customer message for context."""
+    message = (message or "").strip()
+    if len(message.split()) >= 12:
+        return message
+    prev = [m.get("content", "") for m in (history or []) if m.get("role") == "customer" and m.get("content")]
+    if prev and prev[-1].strip() == message:
+        prev = prev[:-1]
+    return f"{prev[-1]} {message}".strip() if prev else message
 
 
 def should_retrieve_knowledge(skip_intent: bool, intent: str | None) -> bool:
