@@ -1,0 +1,10 @@
+{
+  // Use the backend virtualenv (chromadb, sentence-transformers, pypdf live here),
+  // not the stray root .venv.
+  "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+  // Resolve `from app...` imports relative to backend/.
+  "python.analysis.extraPaths": ["${workspaceFolder}/backend"],
+  "python.testing.pytestEnabled": true,
+  "python.testing.cwd": "${workspaceFolder}/backend",
+  "python.testing.pytestArgs": ["tests"]
+}
