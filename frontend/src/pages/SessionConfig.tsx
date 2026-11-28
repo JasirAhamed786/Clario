@@ -1,218 +1,267 @@
-import React, { useState } from 'react'
-import { createSession, type CreateSessionModeBackend } from '../services/api'
+import React, { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Bot, ClipboardPaste, History, Play } from 'lucide-react'
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  ErrorState,
+  Input,
+  PageHeader,
+  Select,
+  Skeleton,
+  cn,
+  useToast,
+} from '../components/ui'
+import { useDomain } from '../context/DomainContext'
+import { useSession } from '../context/SessionContext'
+import type { CreateSessionModeBackend } from '../services/api'
+import { formatINR } from '../lib/format'
 
-type ModeUi = 'Simulator' | 'Roleplay' | 'Live Assist'
-
-type CreateSessionFormData = {
-  mode: ModeUi
-  product_context: string
-  scenario: string
-  persona: string
-}
-
-const MODE_MAP: Record<ModeUi, CreateSessionModeBackend> = {
-  Simulator: 'Simulator',
-  Roleplay: 'Manual',
-  'Live Assist': 'Replay',
-}
+const MODES: Array<{ value: CreateSessionModeBackend; title: string; text: string; icon: React.ElementType }> = [
+  { value: 'Simulator', title: 'Simulator', text: 'An AI shopper plays the scenario and reacts to your replies.', icon: Bot },
+  { value: 'Manual', title: 'Manual (paste messages)', text: 'Paste real customer messages from your live chat tool.', icon: ClipboardPaste },
+  { value: 'Replay', title: 'Replay transcript', text: 'Upload a past Customer:/Agent: transcript and step through it.', icon: History },
+]
 
 export default function SessionConfig() {
-  const [form, setForm] = useState<CreateSessionFormData>({
-    mode: 'Simulator',
-    product_context: '',
-    scenario: '',
-    persona: '',
-  })
+  const { domain, loading, error, reload } = useDomain()
+  const session = useSession()
+  const navigate = useNavigate()
+  const toast = useToast()
 
-  const [loading, setLoading] = useState(false)
-  const [sessionId, setSessionId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [mode, setMode] = useState<CreateSessionModeBackend>('Simulator')
+  const [scenario, setScenario] = useState('')
+  const [persona, setPersona] = useState('')
+  const [category, setCategory] = useState('')
+  const [orderValue, setOrderValue] = useState('')
+  const [payment, setPayment] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [loadId, setLoadId] = useState('')
+  const [loadingExisting, setLoadingExisting] = useState(false)
 
-  async function onSubmit(e: React.FormEvent) {
+  // Fill defaults once the profile arrives.
+  useEffect(() => {
+    if (!domain) return
+    const d = domain.defaults
+    setScenario((v) => v || d.scenario_preset)
+    setPersona((v) => v || d.persona)
+    setCategory((v) => v || d.product_category)
+    setOrderValue((v) => v || String(d.order_value))
+    setPayment((v) => v || d.payment_method)
+  }, [domain])
+
+  const preset = useMemo(() => domain?.scenario_presets.find((s) => s.id === scenario), [domain, scenario])
+  const personaInfo = useMemo(() => domain?.personas.find((p) => p.id === persona), [domain, persona])
+
+  // Picking a preset suggests its product category.
+  const onScenario = (id: string) => {
+    setScenario(id)
+    const sp = domain?.scenario_presets.find((s) => s.id === id)
+    if (sp) setCategory(sp.category)
+  }
+
+  const valueNum = Number(orderValue)
+  const valueError = orderValue && (!Number.isFinite(valueNum) || valueNum < 0) ? 'Enter a valid amount in rupees' : null
+  const codLimitWarn = payment === 'Cash on Delivery' && valueNum > 50000
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setLoading(true)
-    setError(null)
-    setSessionId(null)
-
+    if (valueError) return
+    setFormError(null)
+    setSubmitting(true)
     try {
-      const payload = {
-        mode: MODE_MAP[form.mode],
-        product_context: form.product_context,
-        scenario: form.scenario,
-        persona: form.persona.trim() ? form.persona.trim() : null,
-      }
-
-      const data = await createSession(payload)
-      setSessionId(data.session_id)
+      await session.startSession({
+        mode,
+        persona: personaInfo?.label ?? null,
+        product_category: category,
+        order_value: valueNum,
+        payment_method: payment,
+        scenario_preset: scenario,
+      })
+      toast.success('Session started', preset?.label)
+      navigate('/console')
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Request failed due to a server or connection error.'
-      setError(message)
+      const msg = err instanceof Error ? err.message : 'Could not start the session'
+      setFormError(msg)
+      toast.error('Could not start the session', msg)
     } finally {
-      setLoading(false)
+      setSubmitting(false)
     }
   }
 
-return (
-<section className="rounded-2xl border border-[#d4e3ee] bg-gradient-to-b from-white via-[#f4f9fc] to-[#eef7f3] p-8 shadow-[1px_1px_24px_-10px_rgba(14,116,144,0.25)]">
-      {/* Dark hero header band */}
-      <div className="rounded-xl border border-[#16283c] bg-gradient-to-r from-[#0A1A2E] via-[#0E2740] to-[#0B2A37] px-6 py-5 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.5)]">
-        <div className="flex items-center gap-3">
-          <div className="brand-grad h-10 w-10 shrink-0 rounded-xl text-white flex items-center justify-center text-base font-bold shadow-[0_4px_14px_rgba(14,116,144,0.5)]">
-            C
-          </div>
-          <div>
-            <h1 className="text-2xl font-display font-semibold text-white tracking-tight">Session Configuration</h1>
-            <p className="text-[#9DB7CF] text-sm mt-0.5">
-              Configure parameters to initialize an AI coaching environment tailored to specific business contexts.
-            </p>
-          </div>
-        </div>
-      </div>
+  const loadExisting = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!loadId.trim()) return
+    setLoadingExisting(true)
+    try {
+      await session.loadExistingSession(loadId.trim())
+      toast.success('Session loaded')
+      navigate('/console')
+    } catch (err) {
+      toast.error('Could not load that session', err instanceof Error ? err.message : undefined)
+    } finally {
+      setLoadingExisting(false)
+    }
+  }
 
-      <form onSubmit={onSubmit} className="mt-8 space-y-6">
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-          {/* Mode Selection */}
-          <div className="sm:col-span-2">
-            <label className="block text-sm font-medium text-[#101828] mb-2">
-              Coaching Mode
-            </label>
-<div className="rounded-lg border border-slate-200 bg-white p-4 transition-colors shadow-sm">
-              <div className="relative">
-                <select
-                  value={form.mode}
-                  onChange={(e) => setForm((prev) => ({ ...prev, mode: e.target.value as ModeUi }))}
-                  className="w-full appearance-none rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-[#101828] focus:border-[#0E2B6C] focus:outline-none focus:ring-2 focus:ring-[#0E2B6C]/20 disabled:bg-[#F2F4F7] cursor-pointer"
-                  disabled={loading}
-                >
-                  <option value="Simulator">Simulator (Automated AI Roleplay)</option>
-                  <option value="Roleplay">Roleplay (Manual Interactive Practice)</option>
-                  <option value="Live Assist">Live Assist (Real-time Telemetry & Replay)</option>
-                </select>
-<div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-[#667085]">
-                  <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </div>
-              </div>
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Setup"
+        title="New coaching session"
+        description="Configure the ShopNest order and situation. Clario uses these details to simulate the shopper and ground its coaching."
+      />
+
+      {error && <ErrorState title="Could not load scenarios" message={error} onRetry={reload} />}
+
+      <form onSubmit={submit} className="grid gap-6 xl:grid-cols-3" noValidate>
+        <div className="space-y-6 xl:col-span-2">
+          <Card>
+            <CardHeader title="Mode" description="How customer messages arrive in the console" />
+            <fieldset className="grid gap-3 p-5 md:grid-cols-3">
+              <legend className="sr-only">Session mode</legend>
+              {MODES.map((m) => {
+                const active = mode === m.value
+                return (
+                  <label
+                    key={m.value}
+                    className={cn(
+                      'relative flex cursor-pointer flex-col gap-2 rounded-xl border p-4 transition-colors',
+                      'focus-within:ring-2 focus-within:ring-primary',
+                      active ? 'border-primary bg-primary-soft' : 'border-line hover:border-line-strong',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="mode"
+                      value={m.value}
+                      checked={active}
+                      onChange={() => setMode(m.value)}
+                      className="sr-only"
+                    />
+                    <m.icon className={cn('h-5 w-5', active ? 'text-primary-text' : 'text-ink-subtle')} aria-hidden />
+                    <span className="text-sm font-semibold text-ink">{m.title}</span>
+                    <span className="text-xs text-ink-muted">{m.text}</span>
+                  </label>
+                )
+              })}
+            </fieldset>
+          </Card>
+
+          <Card>
+            <CardHeader title="Scenario & customer" description="Presets come from the ShopNest domain profile" />
+            <div className="grid gap-5 p-5 md:grid-cols-2">
+              {loading || !domain ? (
+                Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-16" />)
+              ) : (
+                <>
+                  <Select
+                    label="Scenario preset"
+                    value={scenario}
+                    onChange={(e) => onScenario(e.target.value)}
+                    options={domain.scenario_presets.map((s) => ({ value: s.id, label: s.label }))}
+                    help={preset?.description ?? 'The situation the customer is contacting ShopNest about.'}
+                  />
+                  <Select
+                    label="Customer persona"
+                    value={persona}
+                    onChange={(e) => setPersona(e.target.value)}
+                    options={domain.personas.map((p) => ({ value: p.id, label: p.label }))}
+                    help={personaInfo?.description ?? 'Shapes how the simulated shopper writes and reacts.'}
+                  />
+                  <Select
+                    label="Product category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    options={domain.product_categories.map((c) => ({ value: c, label: c }))}
+                    help="Affects which return window and policies apply (e.g. 7 days for fashion)."
+                  />
+                  <Select
+                    label="Payment method"
+                    value={payment}
+                    onChange={(e) => setPayment(e.target.value)}
+                    options={domain.payment_methods.map((c) => ({ value: c, label: c }))}
+                    help="Determines the refund timeline Clario should quote."
+                  />
+                  <Input
+                    label="Order value (₹)"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={orderValue}
+                    onChange={(e) => setOrderValue(e.target.value)}
+                    error={valueError}
+                    help={
+                      codLimitWarn
+                        ? 'Above the ₹50,000 COD limit; the simulator will treat this as an exception.'
+                        : 'Orders above ₹25,000 with an unresolved problem must be escalated.'
+                    }
+                  />
+                </>
+              )}
             </div>
-          </div>
-
-          {/* Product / Service Context */}
-          <div>
-            <label className="block text-sm font-medium text-[#101828] mb-2">
-              Product / Service Context
-              <span className="text-[#F04438] ml-1">*</span>
-            </label>
-<input
-              type="text"
-              className="gradient-placeholder w-full rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-2.5 text-sm text-[#101828] placeholder-[#98A2B3] focus:border-[#0E2B6C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E2B6C]/20 disabled:bg-[#F2F4F7] transition-colors"
-              value={form.product_context}
-              onChange={(e) => setForm((prev) => ({ ...prev, product_context: e.target.value }))}
-              placeholder="e.g., Retail Banking Support, SaaS Enterprise Sales"
-              required
-              disabled={loading}
-            />
-          </div>
-
-          {/* Persona */}
-          <div>
-            <label className="block text-sm font-medium text-[#101828] mb-2">
-              Target Persona <span className="text-xs font-normal text-[#667085]">(Optional)</span>
-            </label>
-<input
-              type="text"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-2.5 text-sm text-[#101828] placeholder-[#98A2B3] focus:border-[#0E2B6C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E2B6C]/20 disabled:bg-[#F2F4F7] transition-colors"
-              value={form.persona}
-              onChange={(e) => setForm((prev) => ({ ...prev, persona: e.target.value }))}
-              placeholder="e.g., Frustrated Customer, Tier 2 Agent"
-              disabled={loading}
-            />
-          </div>
-
-          {/* Scenario */}
-          <div className="sm:col-span-2">
-<label className="block text-sm font-medium text-[#101828] mb-2">
-              Customer Scenario
-              <span className="text-[#F04438] ml-1">*</span>
-            </label>
-<textarea
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm text-[#101828] placeholder-[#98A2B3] min-h-[130px] focus:border-[#0E2B6C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E2B6C]/20 disabled:bg-[#F2F4F7] transition-colors resize-y leading-relaxed"
-              value={form.scenario}
-              onChange={(e) => setForm((prev) => ({ ...prev, scenario: e.target.value }))}
-              placeholder="Provide context on the user's issue. For example: The customer is calling to dispute a recurring late fee on their credit card after scheduling an automatic payment..."
-              required
-              disabled={loading}
-            />
-          </div>
+          </Card>
         </div>
 
-        {/* Submit Button */}
-        <div className="pt-2">
-          <button
-            type="submit"
-            disabled={loading}
-className="w-full sm:w-auto min-w-[220px] inline-flex items-center justify-center rounded-lg brand-grad px-8 py-3.5 text-sm font-medium text-white hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[#0E7490]/40 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
-          >
-            {loading ? (
-              <>
-                <svg className="animate-spin -ml-1 mr-3 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-                Initializing Cloud Session...
-              </>
-            ) : (
-              <>
-                <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                Generate Coaching Session
-              </>
-            )}
-          </button>
+        <div className="space-y-6">
+          <Card className="xl:sticky xl:top-24">
+            <CardHeader title="Summary" />
+            <dl className="space-y-3 p-5 text-sm">
+              <Row label="Mode" value={<Badge tone="primary">{mode}</Badge>} />
+              <Row label="Scenario" value={preset?.label ?? '—'} />
+              <Row label="Persona" value={personaInfo?.label ?? '—'} />
+              <Row label="Order" value={`${category || '—'} · ${formatINR(valueNum)}`} />
+              <Row label="Payment" value={payment || '—'} />
+            </dl>
+            <div className="border-t border-line p-5">
+              {formError && <p className="mb-3 text-sm text-danger-text" role="alert">{formError}</p>}
+              <Button
+                type="submit"
+                className="w-full"
+                size="lg"
+                loading={submitting}
+                disabled={!domain || !!valueError}
+                icon={<Play className="h-4 w-4" aria-hidden />}
+              >
+                {submitting ? (mode === 'Simulator' ? 'Starting simulator…' : 'Creating session…') : 'Start session'}
+              </Button>
+              {session.isSessionActive && (
+                <p className="mt-2 text-xs text-ink-subtle">Starting a new session replaces the active one.</p>
+              )}
+            </div>
+          </Card>
         </div>
       </form>
 
-      {/* Success Notification Card */}
-      {sessionId && (
-        <div className="mt-8 rounded-lg bg-[#E7F7EF] border border-[#B7E8CF] p-6 transition-all animate-fadeIn">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#12B76A] text-white">
-                <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
-              <div>
-                <h4 className="text-base font-semibold text-[#0F6E44]">Session Created Successfully</h4>
-                <p className="text-xs text-[#167450] mt-0.5">Your simulation environment is initialized and ready.</p>
-              </div>
-            </div>
+      <Card>
+        <CardHeader title="Load an existing session" description="Resume any earlier session (including pre-ShopNest sessions) by its ID." />
+        <form onSubmit={loadExisting} className="flex flex-wrap items-end gap-3 p-5">
+          <Input
+            label="Session ID"
+            value={loadId}
+            onChange={(e) => setLoadId(e.target.value)}
+            placeholder="e.g. 3f2a9c1e-…"
+            wrapClassName="min-w-[280px] flex-1"
+            className="font-mono"
+          />
+          <Button type="submit" variant="secondary" loading={loadingExisting} disabled={!loadId.trim()}>
+            Load session
+          </Button>
+        </form>
+      </Card>
+    </div>
+  )
+}
 
-            <div className="flex flex-col sm:items-end">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#12B76A] mb-1">Session ID</span>
-              <div className="inline-flex items-center gap-2 font-mono text-xs font-medium text-[#101828] bg-white border border-[#B7E8CF] px-3.5 py-2 rounded-lg break-all">
-                <span>{sessionId}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Error Notification Card */}
-      {error && (
-        <div className="mt-8 rounded-lg border border-[#F6B5B0] bg-[#FDEBEA] p-4 flex items-start gap-3.5 transition-all animate-fadeIn">
-          <div className="shrink-0 text-[#F04438] mt-0.5">
-            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          </div>
-          <div>
-            <h4 className="text-sm font-semibold text-[#F04438]">Session Initialization Failed</h4>
-            <p className="text-sm text-[#F04438]/90 mt-1 leading-relaxed">{error}</p>
-          </div>
-        </div>
-      )}
-    </section>
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <dt className="text-ink-subtle">{label}</dt>
+      <dd className="text-right font-medium text-ink">{value}</dd>
+    </div>
   )
 }

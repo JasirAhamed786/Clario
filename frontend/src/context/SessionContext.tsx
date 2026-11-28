@@ -1,8 +1,10 @@
 import React, {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useReducer,
+  useRef,
   type ReactNode,
 } from 'react'
 import {
@@ -24,9 +26,32 @@ export type TurnStatus = 'idle' | 'pending' | 'error'
 
 export interface SessionConfig {
   mode: CreateSessionModeBackend
-  product_context: string
-  scenario: string
+  product_context?: string
+  scenario?: string
   persona: string | null
+  product_category?: string
+  order_value?: number
+  payment_method?: string
+  scenario_preset?: string
+}
+
+// Active session id survives a page refresh (per tab). Storage may be
+// unavailable (private mode / blocked), so every access is guarded.
+const ACTIVE_SESSION_KEY = 'clario-active-session'
+function storeActiveSession(id: string | null) {
+  try {
+    if (id) sessionStorage.setItem(ACTIVE_SESSION_KEY, id)
+    else sessionStorage.removeItem(ACTIVE_SESSION_KEY)
+  } catch {
+    /* storage unavailable: refresh simply won't restore */
+  }
+}
+function readActiveSession(): string | null {
+  try {
+    return sessionStorage.getItem(ACTIVE_SESSION_KEY)
+  } catch {
+    return null
+  }
 }
 
 export interface ChatMessage {
@@ -40,6 +65,8 @@ export interface ChatMessage {
   tempId?: string
   // Set true when the optimistic send ultimately failed (TURN_ERROR).
   sendFailed?: boolean
+  // Client-side timestamp (ISO). Restored history has none.
+  createdAt?: string
   intentSentiment?: {
     intent: string
     emotion: string
@@ -80,6 +107,8 @@ export interface CoachingSuggestion {
   suggested_response: string
   tone_feedback?: string
   communication_tips?: string[]
+  policy_references?: string[]
+  knowledge_gap?: string
   confidence?: number
 }
 
@@ -88,6 +117,8 @@ export interface EscalationResult {
   risk_level: string
   reasoning: string[]
   recommended_action?: string
+  recommended_tier?: string
+  triggers?: string[]
   alert_triggered: boolean
   score: number
 }
@@ -131,6 +162,12 @@ interface SessionState {
   // Real error message from the last failed turn / replay step (shown in the
   // Live Console error banner). Cleared on the next successful action.
   lastError: string | null
+  // E-commerce details of the active session (null for old sessions).
+  productCategory: string | null
+  orderValue: number | null
+  paymentMethod: string | null
+  // True while an active session is being restored after a refresh.
+  restoring: boolean
 }
 
 const INITIAL_STATE: SessionState = {
@@ -153,6 +190,10 @@ const INITIAL_STATE: SessionState = {
   replayPosition: 0,
   replayDone: false,
   lastError: null,
+  productCategory: null,
+  orderValue: null,
+  paymentMethod: null,
+  restoring: false,
 }
 
 // ─── Actions ──────────────────────────────────────────────────────
@@ -167,7 +208,12 @@ type SessionAction =
       scenario: string
       persona: string | null
       messages: ChatMessage[]
-}
+      productCategory?: string | null
+      orderValue?: number | null
+      paymentMethod?: string | null
+    }
+  | { type: 'RESTORE_START' }
+  | { type: 'RESTORE_DONE' }
   | {
       type: 'AGENT_MESSAGE_SENT'
       payload: {
@@ -240,6 +286,9 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
         persona: action.persona,
         isSessionActive: true,
         messages: action.messages,
+        productCategory: action.productCategory ?? null,
+        orderValue: action.orderValue ?? null,
+        paymentMethod: action.paymentMethod ?? null,
         turnStatus: 'idle',
         // Next turn index = highest persisted turn + 1 (0 for an empty
         // session). In Simulator mode the opening customer message is turn 0,
@@ -249,7 +298,13 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
           : 0,
       }
 
-case 'AGENT_MESSAGE_SENT':
+    case 'RESTORE_START':
+      return { ...state, restoring: true }
+
+    case 'RESTORE_DONE':
+      return { ...state, restoring: false }
+
+    case 'AGENT_MESSAGE_SENT':
       // Optimistic render: the agent sees their own message the instant they
       // hit send, before the backend pipeline resolves. Marked optimistic so
       // TURN_SUCCESS can reconcile (replace) it instead of duplicating.
@@ -263,6 +318,7 @@ case 'AGENT_MESSAGE_SENT':
             turnIndex: action.payload.turnIndex,
             optimistic: true,
             tempId: action.payload.tempId,
+            createdAt: new Date().toISOString(),
           },
         ],
       }
@@ -290,6 +346,7 @@ case 'AGENT_MESSAGE_SENT':
         intentSentiment,
         knowledge,
         frustrationLevel,
+        createdAt: new Date().toISOString(),
       }
 
       // Reconcile the optimistic agent message: if a matching optimistic
@@ -306,6 +363,7 @@ case 'AGENT_MESSAGE_SENT':
               role: 'agent',
               content: agentMessage,
               turnIndex: customerTurnIndex - 1,
+              createdAt: new Date().toISOString(),
             }
           }
           return m
@@ -317,6 +375,7 @@ case 'AGENT_MESSAGE_SENT':
               role: 'agent',
               content: agentMessage,
               turnIndex: customerTurnIndex - 1,
+              createdAt: new Date().toISOString(),
             },
           ]
         }
@@ -327,6 +386,7 @@ case 'AGENT_MESSAGE_SENT':
             role: 'agent',
             content: agentMessage,
             turnIndex: customerTurnIndex - 1,
+            createdAt: new Date().toISOString(),
           },
         ]
       }
@@ -408,6 +468,7 @@ case 'AGENT_MESSAGE_SENT':
         intentSentiment,
         knowledge,
         frustrationLevel,
+        createdAt: new Date().toISOString(),
       }
 
       const historyEntry: EscalationHistoryEntry = escalation
@@ -480,6 +541,7 @@ case 'AGENT_MESSAGE_SENT':
         intentSentiment,
         knowledge,
         frustrationLevel,
+        createdAt: new Date().toISOString(),
       }
 
       const historyEntry: EscalationHistoryEntry | null =
@@ -550,6 +612,8 @@ function mapCoaching(raw: any): CoachingSuggestion | null {
     suggested_response: raw.suggested_response ?? '',
     tone_feedback: raw.tone_feedback,
     communication_tips: sameTips ? undefined : commTips,
+    policy_references: Array.isArray(raw.policy_references) ? raw.policy_references : [],
+    knowledge_gap: raw.knowledge_gap || undefined,
     confidence: raw.confidence,
   }
 }
@@ -562,6 +626,8 @@ function mapEscalation(raw: any): EscalationResult | null {
     risk_level: raw.risk_level ?? 'low',
     reasoning: raw.reasoning ?? [],
     recommended_action: raw.recommended_action,
+    recommended_tier: raw.recommended_tier,
+    triggers: Array.isArray(raw.triggers) ? raw.triggers : [],
     alert_triggered: raw.alert_triggered ?? (raw.risk_level === 'high'),
     score: riskValue,
   }
@@ -580,13 +646,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       async startSession(config: SessionConfig) {
         try {
           // 1. Create the session
-          const sessionResult = await createSession({
-            mode: config.mode,
-            product_context: config.product_context,
-            scenario: config.scenario,
-            persona: config.persona,
-          })
+          const sessionResult = await createSession(config)
           const sessionId = sessionResult.session_id
+          // Read back the stored session: the backend derives
+          // product_context / scenario from the e-commerce fields.
+          const detail = await getSession(sessionId)
 
           let threadId = ''
           let firstMessages: ChatMessage[] = []
@@ -600,9 +664,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             const simResult = await startSimulator({
               session_id: sessionId,
               mode: config.mode,
-              product_context: config.product_context,
-              scenario: config.scenario,
-              persona: config.persona,
+              product_context: detail.product_context,
+              scenario: detail.scenario,
+              persona: detail.persona,
             })
             threadId = simResult.thread_id
 
@@ -623,11 +687,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             sessionId,
             threadId,
             mode: config.mode,
-            productContext: config.product_context,
-            scenario: config.scenario,
-            persona: config.persona,
+            productContext: detail.product_context,
+            scenario: detail.scenario,
+            persona: detail.persona,
             messages: firstMessages,
+            productCategory: detail.product_category ?? null,
+            orderValue: detail.order_value ?? null,
+            paymentMethod: detail.payment_method ?? null,
           })
+          storeActiveSession(sessionId)
         } catch (err) {
           // Propagate so the caller can surface the error in the UI form.
           const msg = err instanceof Error ? err.message : 'Failed to start session'
@@ -817,6 +885,7 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
 
       // ── endSession: reset ALL context state ──
       endSession() {
+        storeActiveSession(null)
         dispatch({ type: 'SESSION_ENDED' })
       },
 
@@ -869,7 +938,11 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
             scenario: sessionDetail.scenario,
             persona: sessionDetail.persona,
             messages: firstMessages,
+            productCategory: sessionDetail.product_category ?? null,
+            orderValue: sessionDetail.order_value ?? null,
+            paymentMethod: sessionDetail.payment_method ?? null,
           })
+          storeActiveSession(sessionDetail.session_id)
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed to load existing session'
           throw new Error(msg)
@@ -877,6 +950,24 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
       },
     }
   }, [state])
+
+  // Restore the active session after a page refresh (once per mount).
+  const restoredRef = useRef(false)
+  useEffect(() => {
+    if (restoredRef.current) return
+    restoredRef.current = true
+    const saved = readActiveSession()
+    if (!saved || state.sessionId) return
+    dispatch({ type: 'RESTORE_START' })
+    value
+      .loadExistingSession(saved)
+      .catch((err) => {
+        console.warn('[SessionContext] Could not restore session', saved, err)
+        storeActiveSession(null)
+      })
+      .finally(() => dispatch({ type: 'RESTORE_DONE' }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
