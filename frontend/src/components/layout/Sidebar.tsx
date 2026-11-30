@@ -12,9 +12,9 @@ import {
   PlusCircle,
   ShieldAlert,
   ShoppingBag,
-  Sparkles,
 } from 'lucide-react'
 import { cn, Tooltip } from '../ui'
+import { ClarioLogo } from './ClarioLogo'
 import { useDomain } from '../../context/DomainContext'
 
 const GROUPS: Array<{ label: string; items: Array<{ to: string; label: string; icon: React.ElementType }> }> = [
@@ -104,9 +104,7 @@ export default function Sidebar() {
       aria-label="Primary"
     >
       <div className={cn('flex h-16 items-center gap-2.5 px-4', collapsed && 'justify-center px-0')}>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-accent text-primary-fg shadow-raised">
-          <Sparkles className="h-4 w-4" aria-hidden />
-        </span>
+        <ClarioLogo className="h-9 w-9 shrink-0 rounded-xl shadow-raised" />
         {!collapsed && (
           <div className="min-w-0 leading-tight">
             <p className="font-display text-base font-semibold text-sidebar-text">Clario</p>
