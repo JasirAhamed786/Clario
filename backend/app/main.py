@@ -1,5 +1,14 @@
+import sys
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+# Logs echo customer text (e.g. "₹"). When stdout is a file or pipe on Windows it
+# defaults to cp1252, and printing such characters raises UnicodeEncodeError and
+# fails the request. Force UTF-8 and never let a log line crash a request.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from app.core.config import settings
 from app.core.domain import COMPANY_PROFILE, DOMAIN_NAME
