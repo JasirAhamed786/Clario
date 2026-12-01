@@ -336,23 +336,41 @@ class GeminiClient:
             return RateLimitError(f"Gemini unavailable: {text[:300]}")
         return LLMError(f"Gemini API error: {text[:300]}")
 
+    # Gemini "flash"/"pro" models think by default, and thinking tokens count
+    # against max_output_tokens (a 1,000-token cap was eaten by ~950 thinking
+    # tokens, truncating the JSON). Map reasoning_effort to a thinking budget
+    # and add it on top of the answer's cap. "lite" models don't think by
+    # default and reject a budget of 0, so they get no thinking config.
+    _THINKING_BUDGET = {"low": 0, "medium": 1024, "high": 4096}
+
+    def _thinking_budget(self, model: str, reasoning_effort: str | None) -> int | None:
+        if "lite" in (model or "") or not reasoning_effort:
+            return None
+        return self._THINKING_BUDGET.get(reasoning_effort)
+
     def _complete(self, *, model: str, system_prompt: str, user_prompt: str, temperature: float,
-                  max_tokens: int, agent: str) -> str:
+                  max_tokens: int, agent: str, reasoning_effort: str | None = None) -> str:
         if not self.api_key:
             raise LLMError("GEMINI_API_KEY not configured")
         from google.genai import types
 
-        event: dict[str, Any] = {"provider": self.provider, "model": model, "agent": agent, "max_tokens": max_tokens}
+        budget = self._thinking_budget(model, reasoning_effort)
+        event: dict[str, Any] = {"provider": self.provider, "model": model, "agent": agent, "max_tokens": max_tokens,
+                                 "reasoning_effort": reasoning_effort if budget is not None else None}
         start = time.perf_counter()
         try:
+            extra: dict[str, Any] = {}
+            if budget is not None:
+                extra["thinking_config"] = types.ThinkingConfig(thinking_budget=budget)
             response = self._get_client().models.generate_content(
                 model=model,
                 contents=user_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt or None,
                     temperature=temperature,
-                    max_output_tokens=max_tokens,
+                    max_output_tokens=max_tokens + (budget or 0),
                     response_mime_type="application/json",
+                    **extra,
                 ),
             )
             um = getattr(response, "usage_metadata", None)
@@ -389,13 +407,14 @@ class GeminiClient:
         user_prompt: str,
         temperature: float = 0.7,
         max_tokens: int = 1024,
-        reasoning_effort: str | None = None,  # accepted for a uniform interface; unused by Gemini
+        reasoning_effort: str | None = None,  # mapped to a thinking budget (see _thinking_budget)
         agent: str = "",
         retry_rate_limits: bool = True,
     ) -> dict[str, Any]:
         """Return parsed JSON. Raises RateLimitError / LLMError (incl. JSON errors)."""
         call = lambda: self._complete(model=model, system_prompt=system_prompt, user_prompt=user_prompt,  # noqa: E731
-                                      temperature=temperature, max_tokens=max_tokens, agent=agent)
+                                      temperature=temperature, max_tokens=max_tokens, agent=agent,
+                                      reasoning_effort=reasoning_effort)
         text = _retry_with_backoff(call) if retry_rate_limits else call()
         return _parse_json_response(text)
 
@@ -415,7 +434,8 @@ class GeminiClient:
             return {"error": "GEMINI_API_KEY not configured", "mock": True}
         try:
             return self.call_json(model=model, system_prompt=system_prompt, user_prompt=user_prompt,
-                                  temperature=temperature, max_tokens=max_tokens, agent=agent)
+                                  temperature=temperature, max_tokens=max_tokens, agent=agent,
+                                  reasoning_effort=reasoning_effort)
         except Exception as e:
             print(f"[GeminiClient] Error in generate_json (model={model}): {type(e).__name__}: {e}")
             return {"error": str(e), "results": [], "note": "Gemini API call failed"}

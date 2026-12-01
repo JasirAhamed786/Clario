@@ -45,8 +45,8 @@ def _strip_placeholders(text: str) -> str:
     if not text:
         return text
     text = _PLACEHOLDER_RE.sub("", text)
-    text = re.sub(r"\bSN-X{3,}\b", "your order", text)
-    text = re.sub(r"\s*\(?\bTKT-X{3,}\b\)?", "", text)
+    text = re.sub(r"\bSN-(?:X{3,}|[*#?]{2,})", "your order", text)
+    text = re.sub(r"\s*\(?\bTKT-(?:X{3,}|[*#?]{2,})\)?", "", text)
     text = re.sub(r"^(Hi|Hello|Hey|Dear)\s*,", r"\1,", text, flags=re.IGNORECASE)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\s+([,.!?])", r"\1", text)

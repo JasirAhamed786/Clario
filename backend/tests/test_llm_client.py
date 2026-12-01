@@ -199,3 +199,29 @@ def test_gemini_quota_error_is_rate_limit_with_retry_delay():
     classified = GeminiClient._classify(e)
     assert isinstance(classified, RateLimitError)
     assert classified.retry_after == 23.0
+
+
+def test_gemini_thinking_budget_follows_reasoning_effort_and_adds_headroom(fake_genai):
+    fake_genai.types.ThinkingConfig = lambda **kw: SimpleNamespace(**kw)
+    seen = {}
+
+    def generate_content(**kw):
+        seen.update(kw)
+        part = SimpleNamespace(text='{"ok": 1}', thought=False)
+        return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))], usage_metadata=None)
+
+    client = GeminiClient()
+    client.api_key = "k"
+    client._client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    client.generate_json(model="gemini-2.5-flash", system_prompt="s", user_prompt="u", max_tokens=1000,
+                         reasoning_effort="medium")
+    assert seen["config"].thinking_config.thinking_budget == 1024
+    assert seen["config"].max_output_tokens == 1000 + 1024  # thinking no longer eats the answer's budget
+    client.generate_json(model="gemini-2.5-flash", system_prompt="s", user_prompt="u", max_tokens=400,
+                         reasoning_effort="low")
+    assert seen["config"].thinking_config.thinking_budget == 0
+    # "lite" models reject a 0 budget and don't think by default: no thinking config at all
+    client.generate_json(model="gemini-3.5-flash-lite", system_prompt="s", user_prompt="u", max_tokens=400,
+                         reasoning_effort="low")
+    assert not hasattr(seen["config"], "thinking_config")
+    assert seen["config"].max_output_tokens == 400
