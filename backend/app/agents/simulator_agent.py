@@ -148,7 +148,9 @@ Generate the NEXT customer message as your assigned persona in STRICT JSON forma
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 temperature=0.7,
-                max_tokens=1024,
+                max_tokens=settings.MAX_TOKENS_SIMULATOR,
+                reasoning_effort=settings.REASONING_EFFORT_SIMULATOR,
+                agent="simulator",
             )
             
             if isinstance(result, dict) and "customer_message" in result:

@@ -93,7 +93,9 @@ Evaluate and return STRICT JSON matching the schema."""
                 system_prompt=SUMMARY_SYSTEM_PROMPT,
                 user_prompt=user_prompt,
                 temperature=0.3,
-                max_tokens=2048,
+                max_tokens=settings.MAX_TOKENS_SUMMARY,
+                reasoning_effort=settings.REASONING_EFFORT_SUMMARY,
+                agent="summary",
             )
             score = _clamp(result.get("resolution_quality_score")) if isinstance(result, dict) else None
             if isinstance(result, dict) and "interaction_summary" in result and score is not None:

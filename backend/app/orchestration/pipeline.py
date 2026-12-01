@@ -258,7 +258,7 @@ def run_pipeline(
         print(f"[pipeline] Knowledge: {len(result.get('results', []))} results found")
         return result
 
-    def _do_coaching(recommended_kb: list[dict[str, Any]]) -> dict:
+    def _do_coaching(recommended_kb: list[dict[str, Any]], risk_level: str | None = None) -> dict:
         print(f"[pipeline] Coaching (turn {turn_index})")
         result = _safe_run_agent(
             agent_name="coaching",
@@ -273,6 +273,7 @@ def run_pipeline(
             product_context=product_context,
             scenario=scenario,
             conversation_history=conversation_history,
+            risk_level=risk_level,
         )
         print(f"[pipeline] Coaching suggested_response "
               f"({len(result.get('suggested_response', ''))} chars)")
@@ -304,7 +305,7 @@ def run_pipeline(
         escalation = executor.submit(_do_escalation).result()
         knowledge_result = knowledge_fut.result()
 
-    coaching = _do_coaching(knowledge_result.get("results", []))
+    coaching = _do_coaching(knowledge_result.get("results", []), escalation.get("risk_level"))
 
     # ============================================================
     # Build and return the combined pipeline result

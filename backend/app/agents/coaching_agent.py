@@ -112,6 +112,7 @@ def run_coaching_agent(
     product_context: str = "",
     scenario: str = "",
     conversation_history: list[dict[str, Any]] | None = None,
+    risk_level: str | None = None,
     **_: Any,
 ) -> dict:
     """Generate a coaching suggestion using Groq. Never raises."""
@@ -179,7 +180,11 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
             system_prompt=COACHING_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.3,
-            max_tokens=1024,  # Increased to prevent token cutoffs
+            max_tokens=settings.MAX_TOKENS_COACHING,
+            # High-risk turns (legal threats, chargebacks, repeat contacts) get more reasoning.
+            reasoning_effort=(settings.REASONING_EFFORT_COACHING_HIGH_RISK if risk_level == "high"
+                              else settings.REASONING_EFFORT_COACHING),
+            agent="coaching",
         )
 
         if isinstance(gres, dict) and "error" in gres:

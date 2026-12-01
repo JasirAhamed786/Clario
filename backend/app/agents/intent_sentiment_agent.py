@@ -137,7 +137,9 @@ def run_intent_sentiment_agent(
             system_prompt=SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.1,
-            max_tokens=1024,
+            max_tokens=settings.MAX_TOKENS_INTENT,
+            reasoning_effort=settings.REASONING_EFFORT_INTENT,
+            agent="intent_sentiment",
         )
         if not isinstance(result, dict) or "error" in result:
             print(f"[intent_sentiment_agent] API error: {result.get('error') if isinstance(result, dict) else result}. Heuristics.")

@@ -130,7 +130,9 @@ Assess escalation risk. Output STRICT JSON ONLY."""
             system_prompt=ESCALATION_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.2,
-            max_tokens=1024,
+            max_tokens=settings.MAX_TOKENS_ESCALATION,
+            reasoning_effort=settings.REASONING_EFFORT_ESCALATION,
+            agent="escalation",
         )
         if not isinstance(gres, dict) or "error" in gres:
             print(f"[escalation_agent] API error. Using fallback.")

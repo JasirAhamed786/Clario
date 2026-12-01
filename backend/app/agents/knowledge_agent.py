@@ -193,7 +193,8 @@ Output JSON with an "explanations" array containing exactly {len(chunks)} senten
             system_prompt=RELEVANCE_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.4,
-            max_tokens=512,
+            max_tokens=settings.MAX_TOKENS_KNOWLEDGE,
+            agent="knowledge",
         )
 
         if isinstance(result, dict) and "explanations" in result:
