@@ -34,7 +34,8 @@ def _strip_markdown(text: str) -> str:
 
 
 _PLACEHOLDER_RE = re.compile(
-    r"\{[^{}\n]{0,40}\}|\[(?:customer(?:'s)?\s*)?name\]|\[customer\]|<\s*name\s*>",
+    r"\{[^{}\n]{0,40}\}|\[(?:customer(?:'s)?\s*)?name\]|\[customer\]|<\s*name\s*>"
+    r"|%[A-Z][A-Z_]{2,30}%",  # %CUSTOMER_NAME% style (seen in a live Simulator reply)
     re.IGNORECASE,
 )
 
@@ -50,6 +51,7 @@ def _strip_placeholders(text: str) -> str:
     text = re.sub(r"^(Hi|Hello|Hey|Dear)\s*,", r"\1,", text, flags=re.IGNORECASE)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\s+([,.!?])", r"\1", text)
+    text = re.sub(r",([.!?])", r"\1", text)  # "inconvenience, %NAME%." -> "inconvenience."
     return text.strip()
 
 

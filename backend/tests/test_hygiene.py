@@ -81,3 +81,9 @@ def test_legacy_simulator_message_endpoint_is_gone():
     paths = {getattr(r, "path", "") for r in app.routes}
     assert "/api/simulator/start" in paths
     assert "/api/simulator/message" not in paths
+
+
+def test_percent_style_placeholders_are_stripped():
+    out = coaching_agent._strip_placeholders("Hi, I'm really sorry for the inconvenience, %CUSTOMER_NAME%. I understand.")
+    assert "%" not in out
+    assert out.startswith("Hi, I'm really sorry for the inconvenience.")
