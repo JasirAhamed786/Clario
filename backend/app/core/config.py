@@ -30,7 +30,9 @@ class Settings(BaseSettings):
     GEMINI_KNOWLEDGE_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_SIMULATOR_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_INTENT_MODEL: str = "gemini-3.5-flash-lite"
-    GEMINI_COACHING_MODEL: str = "gemini-3.5-flash-lite"
+    # A different model from intent+escalation: own 15 req/min free-tier allowance, and a full
+    # flash model (better instruction-following) for coaching failover from Groq.
+    GEMINI_COACHING_MODEL: str = "gemini-2.5-flash"
     GEMINI_SUMMARY_MODEL: str = "gemini-3.5-flash-lite"
 
     # Which provider serves each agent: "groq" or "gemini". On a rate limit or
