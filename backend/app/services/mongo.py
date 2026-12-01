@@ -1,9 +1,26 @@
-import datetime as dt
+import threading
 
-import pymongo
-from pymongo import MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient
+from pymongo.errors import OperationFailure
 
 from app.core.config import settings
+
+# Indexes the app's queries rely on: (collection, keys, options).
+INDEXES: list[tuple[str, list[tuple[str, int]], dict]] = [
+    # Per-session history (sorted by turn) and the per-turn idempotency lookups.
+    # Unique: one message per (session, turn, role), so concurrent requests
+    # can't insert the same turn twice (see routers/conversation.py).
+    ("messages", [("session_id", ASCENDING), ("turn_index", ASCENDING), ("role", ASCENDING)],
+     {"name": "session_turn_role", "unique": True}),
+    # Escalation alerts across sessions, newest first.
+    ("messages", [("role", ASCENDING), ("escalation_result.risk_level", ASCENDING), ("created_at", DESCENDING)],
+     {"name": "alerts"}),
+    # One report per session (reports are upserted by session_id).
+    ("reports", [("session_id", ASCENDING)], {"name": "session_id", "unique": True}),
+    ("reports", [("created_at", DESCENDING)], {"name": "created_at"}),
+    # Recent sessions list.
+    ("sessions", [("created_at", DESCENDING)], {"name": "created_at"}),
+]
 
 
 class MongoService:
@@ -12,32 +29,34 @@ class MongoService:
     def __init__(self):
         self.client: MongoClient | None = None
         self.db = None
+        self._lock = threading.Lock()
 
         # Collections (created/used as plain collections; schema enforced by app)
         self.sessions = None
         self.messages = None
         self.reports = None
         self.knowledge_docs = None
-        # Milestone 3 — Replay mode: stores the parsed transcript + current
-        # step position per session_id (see backend/app/routers/replay.py).
+        # Replay mode: the parsed transcript + current step position per session_id.
         self.replay_transcripts = None
 
     def connect(self):
-        if self.client is None:
-            self.client = MongoClient(settings.MONGODB_URI)
-            # Default DB is derived from the URI; if your URI includes a DB name, pymongo uses it.
-            # If not, Mongo will fall back to 'test'.
-            self.db = self.client.get_default_database()
-
+        # Locked so two threads can't each create a MongoClient on first use.
+        if self.client is not None:
+            return
+        with self._lock:
+            if self.client is not None:
+                return
+            client = MongoClient(settings.MONGODB_URI)
+            # The database name comes from the URI (pymongo falls back to 'test').
+            self.db = client.get_default_database()
             self.sessions = self.db["sessions"]
             self.messages = self.db["messages"]
             self.reports = self.db["reports"]
             self.knowledge_docs = self.db["knowledge_docs"]
             self.replay_transcripts = self.db["replay_transcripts"]
+            self.client = client
 
-            # Clearly log WHICH database + collection stores sessions so the user
-            # can find them in MongoDB Compass (they may otherwise be looking at a
-            # different DB such as the default "test" database).
+            # Log WHICH database stores sessions so it can be found in Compass.
             print(f"[mongo] Writing to database '{self.db.name}' -> collection "
                   f"'sessions' ({self.sessions.name}). Look in '{self.db.name}' "
                   f"in MongoDB Compass to see your created sessions.")
@@ -52,12 +71,33 @@ class MongoService:
             print(f"[mongo] Connection failed: {e}")
             raise
 
-    def ensure_collections(self):
-        """Make sure collections exist (MongoDB creates on first insert, but we pre-touch here)."""
+    def ensure_indexes(self) -> list[str]:
+        """Create the indexes in INDEXES. Idempotent: existing indexes are left
+        alone. Never raises: a failure (e.g. duplicate legacy rows blocking a
+        unique index) is logged and the app keeps working without that index."""
         self.connect()
-        # Insert no-op docs? We avoid that; instead, list collections and create indexes later if needed.
-        # Touch by creating indexes is overkill for Milestone 1.
-        return True
+        created = []
+        for collection, keys, options in INDEXES:
+            try:
+                created.append(self.db[collection].create_index(keys, **options))
+            except OperationFailure as e:
+                if options.get("unique") and getattr(e, "code", None) == 11000:
+                    # Existing duplicate rows (legacy data) block the unique index.
+                    # Keep the query speed-up with a non-unique index; turns stay
+                    # protected by the atomic claim in routers/conversation.py.
+                    # Data is never deleted here.
+                    print(f"[mongo] Duplicate rows block unique index {options['name']} on {collection}; "
+                          f"creating it non-unique. Remove the duplicates to enforce uniqueness.")
+                    fallback = {k: v for k, v in options.items() if k != "unique"}
+                    try:
+                        created.append(self.db[collection].create_index(keys, **fallback))
+                    except Exception as e2:
+                        print(f"[mongo] Could not create index {options.get('name')} on {collection}: {e2}")
+                else:
+                    print(f"[mongo] Could not create index {options.get('name')} on {collection}: {e}")
+            except Exception as e:  # pragma: no cover - defensive
+                print(f"[mongo] Index {options.get('name')} on {collection} skipped: {type(e).__name__}: {e}")
+        return created
 
 
 mongo = MongoService()

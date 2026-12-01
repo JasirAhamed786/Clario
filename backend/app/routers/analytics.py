@@ -77,7 +77,8 @@ def compute_dashboard(reports: list[dict], intent_counts: list[dict], total_sess
 @router.get("/dashboard")
 def get_analytics_dashboard():
     mongo.connect()
-    reports = list(mongo.reports.find().sort("created_at", 1))
+    # Only the fields compute_dashboard reads (reports carry long summaries).
+    reports = list(mongo.reports.find({}, _REPORT_FIELDS).sort("created_at", 1))
     intent_counts: list[dict] = []
     try:
         intent_counts = list(mongo.messages.aggregate([
@@ -90,5 +91,12 @@ def get_analytics_dashboard():
         print(f"[analytics] Aggregation error: {e}")
     return compute_dashboard(
         reports, intent_counts,
-        mongo.sessions.count_documents({}), mongo.messages.count_documents({}),
+        # Metadata counts: O(1) instead of scanning every document per page load.
+        mongo.sessions.estimated_document_count(), mongo.messages.estimated_document_count(),
     )
+
+
+_REPORT_FIELDS = {
+    "_id": 0, "session_id": 1, "is_fallback": 1, "note": 1, "resolution_quality_score": 1,
+    "sentiment_journey": 1, "escalation_triggers": 1, "knowledge_gaps": 1, "created_at": 1,
+}

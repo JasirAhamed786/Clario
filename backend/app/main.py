@@ -34,6 +34,9 @@ def startup_log():
     from app.services.mongo import mongo
 
     mongo.log_mongo_connection()
+    # Idempotent: existing indexes are left as they are.
+    created = mongo.ensure_indexes()
+    print(f"[mongo] Indexes ensured: {', '.join(created) or 'none'}")
 
     if settings.GROQ_API_KEY:
         print(f"[startup] Groq configured (simulator/intent/coaching/escalation): {settings.GROQ_SIMULATOR_MODEL}")
