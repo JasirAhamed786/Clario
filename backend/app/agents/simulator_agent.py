@@ -14,7 +14,7 @@ from typing import Any
 from app.core.config import settings
 from app.core.domain import INJECTION_GUARD, brand, describe_session_context, get_persona, wrap_untrusted
 from app.services.mongo import mongo
-from app.utils.llm_client import groq_client
+from app.utils.llm_client import llm
 
 
 def _build_system_prompt(
@@ -142,15 +142,14 @@ Generate the NEXT customer message as your assigned persona in STRICT JSON forma
     final_frustration = baseline_frustration
 
     try:
-        if groq_client.api_key:
-            result = groq_client.generate_json(
-                model=settings.GROQ_SIMULATOR_MODEL,
+        if llm.available():
+            result = llm.generate_json(
+                agent="simulator",
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 temperature=0.7,
                 max_tokens=settings.MAX_TOKENS_SIMULATOR,
                 reasoning_effort=settings.REASONING_EFFORT_SIMULATOR,
-                agent="simulator",
             )
             
             if isinstance(result, dict) and "customer_message" in result:

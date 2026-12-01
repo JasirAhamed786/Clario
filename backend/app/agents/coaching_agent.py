@@ -13,7 +13,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.domain import INJECTION_GUARD, brand, policy_brief, scope_line, wrap_untrusted
-from app.utils.llm_client import groq_client
+from app.utils.llm_client import llm
 
 
 def _strip_markdown(text: str) -> str:
@@ -170,13 +170,13 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
         "knowledge_gap": "",
     }
 
-    if not groq_client.api_key:
-        print("[coaching_agent] WARNING: GROQ_API_KEY not set. Returning fallback.")
+    if not llm.available():
+        print("[coaching_agent] WARNING: no LLM key set. Returning fallback.")
         return _fallback(result, intent, sentiment)
 
     try:
-        gres = groq_client.generate_json(
-            model=settings.GROQ_COACHING_MODEL,
+        gres = llm.generate_json(
+            agent="coaching",
             system_prompt=COACHING_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.3,
@@ -184,7 +184,6 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
             # High-risk turns (legal threats, chargebacks, repeat contacts) get more reasoning.
             reasoning_effort=(settings.REASONING_EFFORT_COACHING_HIGH_RISK if risk_level == "high"
                               else settings.REASONING_EFFORT_COACHING),
-            agent="coaching",
         )
 
         if isinstance(gres, dict) and "error" in gres:

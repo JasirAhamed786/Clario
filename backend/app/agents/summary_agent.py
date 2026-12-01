@@ -13,7 +13,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.domain import INJECTION_GUARD, brand, policy_brief, scope_line, wrap_untrusted
-from app.utils.llm_client import gemini_client
+from app.utils.llm_client import llm
 
 QA_RUBRIC = [
     ("policy_accuracy", "Quoted ShopNest policies, timelines and limits correctly"),
@@ -87,15 +87,14 @@ Full transcript:
 Evaluate and return STRICT JSON matching the schema."""
 
     try:
-        if gemini_client.api_key:
-            result = gemini_client.generate_json(
-                model=settings.GEMINI_KNOWLEDGE_MODEL,
+        if llm.available():
+            result = llm.generate_json(
+                agent="summary",
                 system_prompt=SUMMARY_SYSTEM_PROMPT,
                 user_prompt=user_prompt,
                 temperature=0.3,
                 max_tokens=settings.MAX_TOKENS_SUMMARY,
                 reasoning_effort=settings.REASONING_EFFORT_SUMMARY,
-                agent="summary",
             )
             score = _clamp(result.get("resolution_quality_score")) if isinstance(result, dict) else None
             if isinstance(result, dict) and "interaction_summary" in result and score is not None:

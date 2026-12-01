@@ -419,3 +419,126 @@ class GeminiClient:
 # Singleton instances
 groq_client = GroqClient()
 gemini_client = GeminiClient()
+
+
+# ── Provider routing ─────────────────────────────────────────────────────────
+
+AGENTS = ("simulator", "intent_escalation", "coaching", "knowledge", "summary")
+
+_MODEL_SETTINGS = {
+    "groq": {
+        "simulator": "GROQ_SIMULATOR_MODEL",
+        "intent_escalation": "GROQ_INTENT_MODEL",
+        "coaching": "GROQ_COACHING_MODEL",
+        "knowledge": "GROQ_KNOWLEDGE_MODEL",
+        "summary": "GROQ_SUMMARY_MODEL",
+    },
+    "gemini": {
+        "simulator": "GEMINI_SIMULATOR_MODEL",
+        "intent_escalation": "GEMINI_INTENT_MODEL",
+        "coaching": "GEMINI_COACHING_MODEL",
+        "knowledge": "GEMINI_KNOWLEDGE_MODEL",
+        "summary": "GEMINI_SUMMARY_MODEL",
+    },
+}
+
+_DEFAULT_COOLDOWN_S = 20.0
+
+
+class LLMRouter:
+    """Sends each agent's call to its configured provider (AGENT_PROVIDER_<AGENT>).
+
+    On a rate-limit / quota / overload error the same call is retried once on
+    the other provider straight away (no waiting), and the limited provider is
+    put on a short cool-down (its retry-after, else 20 s) so the next calls go
+    to the other provider first. If every provider is limited, the primary is
+    retried with the capped backoff; after that the caller falls back as before.
+    """
+
+    def __init__(self, clients: dict[str, Any]):
+        self.clients = clients
+        self._cooldown_until: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def provider_for(self, agent: str) -> str:
+        value = str(getattr(settings, f"AGENT_PROVIDER_{agent.upper()}", "groq") or "groq").strip().lower()
+        return value if value in self.clients else "groq"
+
+    @staticmethod
+    def model_for(agent: str, provider: str) -> str:
+        return getattr(settings, _MODEL_SETTINGS[provider][agent])
+
+    def available(self) -> bool:
+        return any(c.api_key for c in self.clients.values())
+
+    def _cooling(self, provider: str) -> bool:
+        return self._cooldown_until.get(provider, 0.0) > time.monotonic()
+
+    def _cool_down(self, provider: str, retry_after: float | None) -> None:
+        with self._lock:
+            self._cooldown_until[provider] = time.monotonic() + (retry_after or _DEFAULT_COOLDOWN_S)
+
+    def order(self, agent: str) -> list[str]:
+        """Providers to try, primary first; providers in cool-down go last."""
+        primary = self.provider_for(agent)
+        candidates = [primary] + [p for p in self.clients if p != primary]
+        candidates = [p for p in candidates if self.clients[p].api_key]
+        return [p for p in candidates if not self._cooling(p)] + [p for p in candidates if self._cooling(p)]
+
+    def generate_json(
+        self,
+        *,
+        agent: str,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
+        """Always returns a dict; {"error": ...} when no provider could answer."""
+        order = self.order(agent)
+        if not order:
+            return {"error": "no LLM provider configured"}
+
+        def call(provider: str, retry: bool) -> dict[str, Any]:
+            return self.clients[provider].call_json(
+                model=self.model_for(agent, provider), system_prompt=system_prompt, user_prompt=user_prompt,
+                temperature=temperature, max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+                agent=agent, retry_rate_limits=retry,
+            )
+
+        try:
+            for i, provider in enumerate(order):
+                last = i == len(order) - 1
+                try:
+                    # Only wait out a rate limit when there is nowhere else to go.
+                    out = call(provider, retry=len(order) == 1)
+                    if provider != self.provider_for(agent):
+                        print(f"[llm] {agent} served by {provider} (failover from {self.provider_for(agent)})")
+                    return out
+                except RateLimitError as e:
+                    self._cool_down(provider, e.retry_after)
+                    if not last:
+                        print(f"[llm] {provider} rate-limited for {agent}; failing over to {order[i + 1]}")
+                        continue
+                    if len(order) == 1:
+                        raise
+                    # Every provider is limited: wait (capped) for the primary once more.
+                    print(f"[llm] all providers rate-limited for {agent}; waiting for {order[0]}")
+                    return call(order[0], retry=True)
+        except RateLimitError as e:
+            print(f"[llm] {agent}: rate limited on every provider: {e}")
+            return {"error": f"rate_limited: {e}"}
+        except JSONParseError as e:
+            print(f"[llm] {agent}: JSON parse error: {e}")
+            return {"error": "json_parse_failed"}
+        except LLMError as e:
+            print(f"[llm] {agent}: API error: {e}")
+            return {"error": f"llm_error: {e}"}
+        except Exception as e:
+            print(f"[llm] {agent}: unexpected error: {type(e).__name__}: {e}")
+            return {"error": f"unexpected_error: {e}"}
+        return {"error": "no provider answered"}
+
+
+llm = LLMRouter({"groq": groq_client, "gemini": gemini_client})

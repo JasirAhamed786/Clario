@@ -22,7 +22,7 @@ from app.agents.escalation_agent import base_result, escalation_result_from_llm
 from app.agents.intent_sentiment_agent import _heuristic_analysis, intent_result_from_llm
 from app.core.config import settings
 from app.core.domain import COMPANY_PROFILE, INJECTION_GUARD, INTENTS, brand, scope_line, wrap_untrusted
-from app.utils.llm_client import groq_client
+from app.utils.llm_client import llm
 
 
 def build_system_prompt() -> str:
@@ -94,19 +94,18 @@ Latest customer message:
 
 Return STRICT JSON ONLY."""
 
-    if not groq_client.api_key:
+    if not llm.available():
         print("[intent_escalation_agent] No LLM key. Using heuristics.")
         return _fallback(customer_message, turn_index)
 
     try:
-        result = groq_client.generate_json(
-            model=settings.GROQ_INTENT_MODEL,
+        result = llm.generate_json(
+            agent="intent_escalation",
             system_prompt=SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.1,
             max_tokens=settings.MAX_TOKENS_INTENT_ESCALATION,
             reasoning_effort=settings.REASONING_EFFORT_INTENT_ESCALATION,
-            agent="intent_escalation",
         )
         if not isinstance(result, dict) or "error" in result:
             print(f"[intent_escalation_agent] LLM error: {result.get('error') if isinstance(result, dict) else result}. Heuristics.")

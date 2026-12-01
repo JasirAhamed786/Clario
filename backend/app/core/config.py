@@ -23,8 +23,25 @@ class Settings(BaseSettings):
     GROQ_INTENT_MODEL: str = "openai/gpt-oss-120b"
     GROQ_COACHING_MODEL: str = "openai/gpt-oss-120b"
 
-    # Gemini model
+    GROQ_KNOWLEDGE_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_SUMMARY_MODEL: str = "openai/gpt-oss-120b"
+
+    # Gemini models
     GEMINI_KNOWLEDGE_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_SIMULATOR_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_INTENT_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_COACHING_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_SUMMARY_MODEL: str = "gemini-3.5-flash-lite"
+
+    # Which provider serves each agent: "groq" or "gemini". On a rate limit or
+    # quota error the call fails over to the other provider (if it has a key).
+    # Groq's 8k tokens/min is the bottleneck, so the merged intent+escalation
+    # call, summaries and knowledge explanations default to Gemini.
+    AGENT_PROVIDER_SIMULATOR: str = "groq"
+    AGENT_PROVIDER_INTENT_ESCALATION: str = "gemini"
+    AGENT_PROVIDER_COACHING: str = "groq"
+    AGENT_PROVIDER_KNOWLEDGE: str = "gemini"
+    AGENT_PROVIDER_SUMMARY: str = "gemini"
 
     # Trivial messages ("ok", "thanks", "hi", emoji) skip the LLM pipeline.
     FAST_PATH_ENABLED: bool = True

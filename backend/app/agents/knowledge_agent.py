@@ -35,7 +35,7 @@ from app.core.config import settings
 from app.core.domain import INJECTION_GUARD, brand, scope_line, wrap_untrusted
 from app.services.mongo import mongo
 from app.services.rag import rag_service
-from app.utils.llm_client import gemini_client
+from app.utils.llm_client import llm
 
 def build_relevance_prompt() -> str:
     return f"""You are a knowledge relevance analyst for {brand()} e-commerce customer support.
@@ -161,8 +161,8 @@ def _generate_explanations(
         return []
 
     # If Gemini is not configured, use generic explanations
-    if not gemini_client.api_key:
-        print("[knowledge_agent] WARNING: GEMINI_API_KEY not set. Using generic explanations.")
+    if not llm.available():
+        print("[knowledge_agent] WARNING: no LLM key set. Using generic explanations.")
         return [
             f"Covers the {brand()} policy for this {intent.replace('_', ' ')} query.",
             "Contains related information that may help address this inquiry.",
@@ -188,13 +188,12 @@ For each chunk, write ONE sentence explaining why it is relevant to this custome
 Output JSON with an "explanations" array containing exactly {len(chunks)} sentences."""
 
     try:
-        result = gemini_client.generate_json(
-            model=settings.GEMINI_KNOWLEDGE_MODEL,
+        result = llm.generate_json(
+            agent="knowledge",
             system_prompt=RELEVANCE_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.4,
             max_tokens=settings.MAX_TOKENS_KNOWLEDGE,
-            agent="knowledge",
         )
 
         if isinstance(result, dict) and "explanations" in result:

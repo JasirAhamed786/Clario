@@ -15,8 +15,8 @@ MERGED = {
 
 
 def _merged(message="my refund hasn't come after 10 days", answer=MERGED):
-    with patch.object(intent_escalation_agent.groq_client, "api_key", "k"), \
-         patch.object(intent_escalation_agent.groq_client, "generate_json", return_value=dict(answer)) as gen:
+    with patch.object(intent_escalation_agent.llm, "available", return_value=True), \
+         patch.object(intent_escalation_agent.llm, "generate_json", return_value=dict(answer)) as gen:
         out = intent_escalation_agent.run_intent_escalation_agent(
             session_id="s", customer_message=message, turn_index=2, conversation_history=[])
     return out, gen
