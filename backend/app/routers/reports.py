@@ -84,11 +84,12 @@ def generate_report(session_id: str):
         {"$set": {"status": "completed", "completed_at": now}},
     )
 
-    # Format for JSON response
-    report_fields["_id"] = session_id
-    report_fields["created_at"] = now.isoformat()
-    report_fields["updated_at"] = now.isoformat()
-    return report_fields
+    # Return the stored document (its real _id and original created_at).
+    stored = mongo.reports.find_one({"session_id": session_id}) or {**report_fields, "created_at": now}
+    for k in ("created_at", "updated_at"):
+        if isinstance(stored.get(k), dt.datetime):
+            stored[k] = stored[k].isoformat()
+    return stored
 
 
 @router.get("/{session_id}")

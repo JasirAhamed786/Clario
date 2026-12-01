@@ -3,6 +3,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useCallback,
   useReducer,
   useRef,
   type ReactNode,
@@ -17,6 +18,7 @@ import {
   replayNext,
   replayStatus,
   SIMULATOR_TURN_TIMEOUT_MS,
+  isHttpStatus,
   type CreateSessionModeBackend,
   type SessionDetailResponse,
 } from '../services/api'
@@ -269,7 +271,7 @@ type SessionAction =
       }
     }
   // ── Milestone 3: Replay mode — transcript loaded / stepped through ──
-  | { type: 'REPLAY_LOADED'; total: number; position?: number }
+  | { type: 'REPLAY_LOADED'; total: number; position?: number; reset?: boolean }
   | {
       type: 'REPLAY_STEP_SUCCESS'
       payload: {
@@ -328,10 +330,12 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
       // Optimistic render: the agent sees their own message the instant they
       // hit send, before the backend pipeline resolves. Marked optimistic so
       // TURN_SUCCESS can reconcile (replace) it instead of duplicating.
+      // A previous failed send is dropped (its text was restored to the draft
+      // for the retry), so a retry never shows two bubbles for one turn.
       return {
         ...state,
         messages: [
-          ...state.messages,
+          ...state.messages.filter((m) => !m.sendFailed),
           {
             role: 'agent',
             content: action.payload.content,
@@ -515,13 +519,27 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
         latestEscalation: escalation,
         escalationHistory: [...state.escalationHistory, historyEntry],
         turnStatus: 'idle',
-        turnCount: state.turnCount + 1,
+        // Next turn = this turn + 1 (don't rely on the backend echoing turnCount).
+        turnCount: turnIndex + 1,
       }
     }
 
     case 'REPLAY_LOADED':
       return {
         ...state,
+        // A (re-)uploaded transcript starts from scratch: the backend cleared the
+        // session's previous messages, so clear the console's copy too.
+        ...(action.reset
+          ? {
+              messages: [],
+              latestIntentSentiment: null,
+              latestKnowledgeResults: null,
+              latestCoachingSuggestion: null,
+              latestEscalation: null,
+              escalationHistory: [],
+              turnCount: 0,
+            }
+          : {}),
         replayTotal: action.total,
         replayPosition: action.position ?? 0,
         replayDone: action.total > 0 && (action.position ?? 0) >= action.total,
@@ -659,6 +677,138 @@ function mapEscalation(raw: any): EscalationResult | null {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, INITIAL_STATE)
 
+  // Latest committed state, readable after an await. A response that arrives
+  // after the session was ended or switched must not be applied (F1).
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const isCurrent = (sessionId: string) => stateRef.current.sessionId === sessionId
+
+  // Concurrent loads of the same session (deep link + restore, StrictMode) share
+  // one request instead of racing each other (F3).
+  const inflightLoads = useRef(new Map<string, Promise<void>>())
+
+  const loadSession = useCallback(async (sessionId: string): Promise<void> => {
+    const id = sessionId.trim()
+    const existing = inflightLoads.current.get(id)
+    if (existing) return existing
+    const run = (async () => {
+    if (!id) {
+      throw new Error('Session ID is required')
+    }
+
+    try {
+      const sessionDetail: SessionDetailResponse = await getSession(id)
+
+      // Restore persisted history instead of regenerating the conversation.
+      const history = await getSessionMessages(sessionDetail.session_id)
+      let threadId = `local-${Date.now()}`
+      let firstMessages: ChatMessage[] = history.messages.map(m => ({
+        role: m.role,
+        content: m.content,
+        turnIndex: m.turn_index,
+        createdAt: m.created_at ?? undefined,
+        intentSentiment: m.intent_sentiment ?? null,
+        knowledge: m.knowledge ?? null,
+      }))
+
+      // Rebuild the insights panel + escalation queue from stored turns.
+      const analysed = history.messages.filter(m => m.role === 'customer' && (m.intent_sentiment || m.escalation))
+      const last = analysed[analysed.length - 1]
+      const restored = {
+        intentSentiment: last?.intent_sentiment ?? null,
+        knowledge: last?.knowledge ?? null,
+        coaching: mapCoaching(last?.coaching),
+        escalation: mapEscalation(last?.escalation),
+        escalationHistory: analysed
+          .filter(m => m.escalation)
+          .map(m => ({
+            turnIndex: m.turn_index,
+            escalation: mapEscalation(m.escalation)!,
+            timestamp: m.created_at || new Date().toISOString(),
+          })),
+      }
+
+      // Only a brand-new Simulator session needs an opening message
+      // generated (the backend call is idempotent for turn 0 anyway).
+      if (sessionDetail.mode === 'Simulator' && firstMessages.length === 0) {
+        const simResult = await startSimulator({
+          session_id: sessionDetail.session_id,
+          mode: sessionDetail.mode,
+          product_context: sessionDetail.product_context,
+          scenario: sessionDetail.scenario,
+          persona: sessionDetail.persona,
+        })
+        threadId = simResult.thread_id
+
+        const firstMsg = simResult.messages[0]
+        firstMessages = firstMsg
+          ? [{
+              role: 'customer',
+              content: firstMsg.content,
+              turnIndex: firstMsg.turn_index,
+            }]
+          : []
+      }
+
+      dispatch({
+        type: 'SESSION_STARTED',
+        sessionId: sessionDetail.session_id,
+        threadId,
+        mode: sessionDetail.mode,
+        productContext: sessionDetail.product_context,
+        scenario: sessionDetail.scenario,
+        persona: sessionDetail.persona,
+        messages: firstMessages,
+        productCategory: sessionDetail.product_category ?? null,
+        orderValue: sessionDetail.order_value ?? null,
+        paymentMethod: sessionDetail.payment_method ?? null,
+        restored,
+      })
+      storeActiveSession(sessionDetail.session_id)
+
+      // Replay: restore step-through progress (404 = no transcript yet).
+      if (sessionDetail.mode === 'Replay') {
+        try {
+          const st = await replayStatus(sessionDetail.session_id)
+          dispatch({ type: 'REPLAY_LOADED', total: st.total_turns, position: st.position })
+        } catch (err) {
+          // 404 = no transcript uploaded yet. Anything else (network, 500) is a
+          // real error: don't silently show the upload form, which would invite
+          // a re-upload that resets the transcript.
+          if (!isHttpStatus(err, 404)) {
+            dispatch({ type: 'REPLAY_ERROR', message: 'Could not load replay progress. Reload to try again.' })
+          }
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load existing session'
+      throw new Error(msg)
+    }
+    })()
+    inflightLoads.current.set(id, run)
+    try {
+      await run
+    } finally {
+      inflightLoads.current.delete(id)
+    }
+  }, [])
+
+  // After a failed or conflicting turn, re-sync from the server if the backend
+  // did store the turn (e.g. it finished after the client timed out), so the
+  // console and the next turn_index match the database (F2).
+  const resyncAfterError = async (sessionId: string, attemptedTurn: number) => {
+    try {
+      const { messages } = await getSessionMessages(sessionId)
+      if (isCurrent(sessionId) && messages.some((m) => m.turn_index >= attemptedTurn)) {
+        await loadSession(sessionId)
+        return true
+      }
+    } catch {
+      /* keep the error state; the user can retry */
+    }
+    return false
+  }
+
   const value = useMemo<SessionContextValue>(() => {
     return {
       ...state,
@@ -740,6 +890,8 @@ const trimmed = message.trim()
         // Optimistic UI (Bug 3): render the agent's own message the instant they
         // hit send, before the backend pipeline resolves. The tempId lets the
         // reducer reconcile/flag this message when the turn settles.
+        const sid = state.sessionId
+        const attemptedTurn = state.turnCount
         const tempId = `agent-${Date.now()}`
         dispatch({
           type: 'AGENT_MESSAGE_SENT',
@@ -770,6 +922,7 @@ const trimmed = message.trim()
             },
             SIMULATOR_TURN_TIMEOUT_MS,
           )
+          if (!isCurrent(sid)) return // session ended or switched while waiting
 
           const customerSim = res.customer_simulation ?? {}
           const customerMessage = customerSim.customer_message ?? ''
@@ -793,7 +946,12 @@ payload: {
             },
           })
         } catch (err) {
-const msg = err instanceof Error ? err.message : 'Conversation turn failed'
+          if (!isCurrent(sid)) return
+          const msg = err instanceof Error ? err.message : 'Conversation turn failed'
+          if (await resyncAfterError(sid, attemptedTurn)) {
+            dispatch({ type: 'TURN_ERROR', message: `${msg}. The conversation was re-synced from the server.` })
+            throw new Error(msg)
+          }
           dispatch({ type: 'TURN_ERROR', message: msg, failedTempId: tempId })
           // Re-throw so the page can optionally surface it; context also holds turnStatus "error".
           throw new Error(msg)
@@ -816,18 +974,25 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
           return
         }
 
+        const sid = state.sessionId
+        const attemptedTurn = state.turnCount
         dispatch({ type: 'TURN_PENDING' })
 
         try {
-          const res = await conversationTurn({
-            session_id: state.sessionId,
-            mode: 'Manual',
-            product_context: state.productContext,
-            scenario: state.scenario,
-            persona: state.persona,
-            user_message: trimmed,
-            turn_index: state.turnCount,
-          })
+          // Same full pipeline as a Simulator turn, so the same (longer) timeout (F5).
+          const res = await conversationTurn(
+            {
+              session_id: sid,
+              mode: 'Manual',
+              product_context: state.productContext,
+              scenario: state.scenario,
+              persona: state.persona,
+              user_message: trimmed,
+              turn_index: attemptedTurn,
+            },
+            SIMULATOR_TURN_TIMEOUT_MS,
+          )
+          if (!isCurrent(sid)) return
 
           const customerSim = res.customer_simulation ?? {}
           const turnIndex = res.turn_index ?? customerSim.turn_index ?? state.turnCount
@@ -845,8 +1010,13 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
             },
           })
         } catch (err) {
+          if (!isCurrent(sid)) return
           const msg = err instanceof Error ? err.message : 'Manual turn failed'
-          dispatch({ type: 'TURN_ERROR', message: msg })
+          const resynced = await resyncAfterError(sid, attemptedTurn)
+          dispatch({
+            type: 'TURN_ERROR',
+            message: resynced ? `${msg}. The conversation was re-synced from the server.` : msg,
+          })
           throw new Error(msg)
         }
       },
@@ -860,7 +1030,7 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
         }
         try {
           const res = await apiUploadReplayTranscript(state.sessionId, file)
-          dispatch({ type: 'REPLAY_LOADED', total: res.total_turns })
+          dispatch({ type: 'REPLAY_LOADED', total: res.total_turns, reset: true })
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed to upload transcript'
           dispatch({ type: 'REPLAY_ERROR', message: msg })
@@ -877,10 +1047,12 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
           return
         }
 
+        const sid = state.sessionId
         dispatch({ type: 'TURN_PENDING' })
 
         try {
-          const res = await replayNext(state.sessionId)
+          const res = await replayNext(sid)
+          if (!isCurrent(sid)) return
 
           dispatch({
             type: 'REPLAY_STEP_SUCCESS',
@@ -898,7 +1070,15 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
             },
           })
         } catch (err) {
+          if (!isCurrent(sid)) return
           const msg = err instanceof Error ? err.message : 'Failed to advance replay'
+          // The server may have processed (and advanced past) the line even though
+          // the client gave up waiting: reload so no line is silently skipped (F5).
+          try {
+            await loadSession(sid)
+          } catch {
+            /* keep the error */
+          }
           dispatch({ type: 'REPLAY_ERROR', message: msg })
           throw new Error(msg)
         }
@@ -910,112 +1090,25 @@ const msg = err instanceof Error ? err.message : 'Conversation turn failed'
         dispatch({ type: 'SESSION_ENDED' })
       },
 
-      // ── loadExistingSession: preserve existing behavior exactly ──
-      async loadExistingSession(sessionId: string) {
-        if (!sessionId.trim()) {
-          throw new Error('Session ID is required')
-        }
-
-        try {
-          const sessionDetail: SessionDetailResponse = await getSession(sessionId.trim())
-
-          // Restore persisted history instead of regenerating the conversation.
-          const history = await getSessionMessages(sessionDetail.session_id)
-          let threadId = `local-${Date.now()}`
-          let firstMessages: ChatMessage[] = history.messages.map(m => ({
-            role: m.role,
-            content: m.content,
-            turnIndex: m.turn_index,
-            createdAt: m.created_at ?? undefined,
-            intentSentiment: m.intent_sentiment ?? null,
-            knowledge: m.knowledge ?? null,
-          }))
-
-          // Rebuild the insights panel + escalation queue from stored turns.
-          const analysed = history.messages.filter(m => m.role === 'customer' && (m.intent_sentiment || m.escalation))
-          const last = analysed[analysed.length - 1]
-          const restored = {
-            intentSentiment: last?.intent_sentiment ?? null,
-            knowledge: last?.knowledge ?? null,
-            coaching: mapCoaching(last?.coaching),
-            escalation: mapEscalation(last?.escalation),
-            escalationHistory: analysed
-              .filter(m => m.escalation)
-              .map(m => ({
-                turnIndex: m.turn_index,
-                escalation: mapEscalation(m.escalation)!,
-                timestamp: m.created_at || new Date().toISOString(),
-              })),
-          }
-
-          // Only a brand-new Simulator session needs an opening message
-          // generated (the backend call is idempotent for turn 0 anyway).
-          if (sessionDetail.mode === 'Simulator' && firstMessages.length === 0) {
-            const simResult = await startSimulator({
-              session_id: sessionDetail.session_id,
-              mode: sessionDetail.mode,
-              product_context: sessionDetail.product_context,
-              scenario: sessionDetail.scenario,
-              persona: sessionDetail.persona,
-            })
-            threadId = simResult.thread_id
-
-            const firstMsg = simResult.messages[0]
-            firstMessages = firstMsg
-              ? [{
-                  role: 'customer',
-                  content: firstMsg.content,
-                  turnIndex: firstMsg.turn_index,
-                }]
-              : []
-          }
-
-          dispatch({
-            type: 'SESSION_STARTED',
-            sessionId: sessionDetail.session_id,
-            threadId,
-            mode: sessionDetail.mode,
-            productContext: sessionDetail.product_context,
-            scenario: sessionDetail.scenario,
-            persona: sessionDetail.persona,
-            messages: firstMessages,
-            productCategory: sessionDetail.product_category ?? null,
-            orderValue: sessionDetail.order_value ?? null,
-            paymentMethod: sessionDetail.payment_method ?? null,
-            restored,
-          })
-          storeActiveSession(sessionDetail.session_id)
-
-          // Replay: restore step-through progress (404 = no transcript yet).
-          if (sessionDetail.mode === 'Replay') {
-            try {
-              const st = await replayStatus(sessionDetail.session_id)
-              dispatch({ type: 'REPLAY_LOADED', total: st.total_turns, position: st.position })
-            } catch {
-              /* no transcript uploaded yet */
-            }
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Failed to load existing session'
-          throw new Error(msg)
-        }
-      },
+      loadExistingSession: loadSession,
     }
-  }, [state])
+  }, [state, loadSession])
 
   // Restore the active session after a page refresh (once per mount).
   const restoredRef = useRef(false)
   useEffect(() => {
     if (restoredRef.current) return
     restoredRef.current = true
-    const saved = readActiveSession()
+    const linked = new URLSearchParams(window.location.search).get('session')
+    const saved = linked || readActiveSession()
     if (!saved || state.sessionId) return
     dispatch({ type: 'RESTORE_START' })
     value
       .loadExistingSession(saved)
       .catch((err) => {
         console.warn('[SessionContext] Could not restore session', saved, err)
-        storeActiveSession(null)
+        // Forget the pointer only if the session is really gone (F11).
+        if (isHttpStatus(err, 404)) storeActiveSession(null)
       })
       .finally(() => dispatch({ type: 'RESTORE_DONE' }))
     // eslint-disable-next-line react-hooks/exhaustive-deps

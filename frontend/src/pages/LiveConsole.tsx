@@ -138,7 +138,9 @@ export default function LiveConsole() {
       if (mode === 'Manual') await s.submitManualMessage(text)
       else await s.submitTurn(text)
     } catch {
-      if (mode === 'Manual') setDraft(text) // keep the pasted text so it can be retried
+      // Keep the text so it can be retried (Manual and Simulator). On retry the
+      // failed bubble is replaced, never duplicated.
+      setDraft((d) => d || text)
     }
   }
 

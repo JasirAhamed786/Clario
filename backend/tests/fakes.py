@@ -17,6 +17,10 @@ def _get(doc: dict, dotted: str) -> Any:
 
 def _matches(doc: dict, query: dict) -> bool:
     for key, cond in query.items():
+        if key == "$or":
+            if not any(_matches(doc, q) for q in cond):
+                return False
+            continue
         val = _get(doc, key)
         if isinstance(cond, dict) and any(k.startswith("$") for k in cond):
             for op, arg in cond.items():
@@ -35,8 +39,7 @@ def _matches(doc: dict, query: dict) -> bool:
     return True
 
 
-class DuplicateKeyError(Exception):
-    pass
+from pymongo.errors import DuplicateKeyError  # noqa: E402  (same class the routers catch)
 
 
 class FakeCursor(list):
@@ -105,6 +108,8 @@ class FakeCollection:
                 cur[parts[-1]] = copy.deepcopy(v)
         for k, v in (update.get("$inc") or {}).items():
             doc[k] = doc.get(k, 0) + v
+        for k in (update.get("$unset") or {}):
+            doc.pop(k, None)
 
     def update_one(self, query: dict, update: dict, upsert: bool = False):
         for d in self.docs:

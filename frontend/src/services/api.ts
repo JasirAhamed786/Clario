@@ -296,7 +296,14 @@ export async function replayStatus(
 export async function replayNext(sessionId: string): Promise<ReplayNextResponse> {
   const formData = new FormData()
   formData.append('session_id', sessionId)
-  return postForm<ReplayNextResponse>('/api/replay/next', formData)
+  // A customer line runs the full coaching pipeline: same timeout as a Simulator turn.
+  return postForm<ReplayNextResponse>('/api/replay/next', formData, SIMULATOR_TURN_TIMEOUT_MS)
+}
+
+/** True when a request() error was an HTTP status in `statuses`. */
+export function isHttpStatus(err: unknown, ...statuses: number[]): boolean {
+  const msg = err instanceof Error ? err.message : ''
+  return statuses.some((s) => msg.startsWith(`HTTP ${s}`))
 }
 
 export async function fetchHealth(): Promise<{ status: string; domain: string; brand: string }> {
