@@ -144,26 +144,29 @@ def run_intent_sentiment_agent(
         if not isinstance(result, dict) or "error" in result:
             print(f"[intent_sentiment_agent] API error: {result.get('error') if isinstance(result, dict) else result}. Heuristics.")
             return _heuristic_analysis(customer_message, turn_index)
-
-        try:
-            frustration = max(0, min(100, int(result.get("frustration_score", 30))))
-        except (TypeError, ValueError):
-            frustration = 30
-        trend = str(result.get("satisfaction_trend", "baseline"))
-        if trend not in ("improving", "declining", "stable", "baseline"):
-            trend = "baseline" if turn_index == 0 else "stable"
-
-        return {
-            "agent": "intent_sentiment",
-            "turn_index": turn_index,
-            "intent": normalize_intent(result.get("intent"), customer_message),
-            "emotion": str(result.get("emotion", "neutral")),
-            "frustration_score": frustration,
-            "satisfaction_trend": trend,
-        }
+        return intent_result_from_llm(result, customer_message, turn_index)
     except Exception as e:
         print(f"[intent_sentiment_agent] Unexpected error: {e}. Heuristics.")
         return _heuristic_analysis(customer_message, turn_index)
+
+
+def intent_result_from_llm(result: dict, customer_message: str, turn_index: int) -> dict:
+    """Validate an LLM intent/sentiment answer into the agent's output shape."""
+    try:
+        frustration = max(0, min(100, int(result.get("frustration_score", 30))))
+    except (TypeError, ValueError):
+        frustration = 30
+    trend = str(result.get("satisfaction_trend", "baseline"))
+    if trend not in ("improving", "declining", "stable", "baseline"):
+        trend = "baseline" if turn_index == 0 else "stable"
+    return {
+        "agent": "intent_sentiment",
+        "turn_index": turn_index,
+        "intent": normalize_intent(result.get("intent"), customer_message),
+        "emotion": str(result.get("emotion", "neutral")),
+        "frustration_score": frustration,
+        "satisfaction_trend": trend,
+    }
 
 
 def _heuristic_analysis(customer_message: str, turn_index: int) -> dict:

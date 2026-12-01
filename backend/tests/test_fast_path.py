@@ -89,7 +89,7 @@ def _no_llm_agents():
     def boom(**kw):
         raise AssertionError("an LLM agent was called on the fast path")
     return [patch.object(pipeline, name, side_effect=boom) for name in (
-        "run_intent_sentiment_agent", "run_knowledge_agent", "run_coaching_agent", "run_escalation_agent")]
+        "run_intent_escalation_agent", "run_knowledge_agent", "run_coaching_agent")]
 
 
 @pytest.mark.parametrize("msg, agent_msg", [

@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     REASONING_EFFORT_SIMULATOR: str = "low"
     REASONING_EFFORT_INTENT: str = "low"
     REASONING_EFFORT_ESCALATION: str = "low"
+    REASONING_EFFORT_INTENT_ESCALATION: str = "low"
     REASONING_EFFORT_COACHING: str = "low"
     REASONING_EFFORT_COACHING_HIGH_RISK: str = "medium"
     REASONING_EFFORT_SUMMARY: str = "medium"
@@ -43,6 +44,7 @@ class Settings(BaseSettings):
     MAX_TOKENS_SIMULATOR: int = 400
     MAX_TOKENS_INTENT: int = 400
     MAX_TOKENS_ESCALATION: int = 500
+    MAX_TOKENS_INTENT_ESCALATION: int = 600
     MAX_TOKENS_COACHING: int = 1000
     MAX_TOKENS_KNOWLEDGE: int = 400
     MAX_TOKENS_SUMMARY: int = 2048
