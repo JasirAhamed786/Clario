@@ -229,31 +229,69 @@ def get_scenario(sid_or_label: str | None) -> dict[str, str] | None:
     return None
 
 
-def policy_brief() -> str:
-    """Compact, prompt-ready rendering of COMPANY_PROFILE (used in every agent prompt)."""
+def policy_sections() -> dict[str, str]:
+    """COMPANY_PROFILE as named, prompt-ready lines (insertion order = prompt order)."""
     p = COMPANY_PROFILE
-    lines = [
-        f"Company: {p['brand']}: {p['type']}. Currency {p['currency']} ({p['currency_symbol']}).",
-        f"Order ID format {p['id_formats']['order_id']}; ticket ID format {p['id_formats']['ticket_id']}.",
-        f"Support: chat {p['support_channels']['chat']} (first response {p['support_channels']['sla_chat_first_response']}); "
-        f"email {p['support_channels']['email']} ({p['support_channels']['sla_email_response']}); phone {p['support_channels']['phone']}.",
-        f"Membership: {p['membership']['name']} {p['membership']['price']}: {', '.join(p['membership']['benefits'])}.",
-        f"Delivery: Standard {p['delivery']['standard']}; Express {p['delivery']['express']}; {p['delivery']['serviceability']}.",
-        f"Returns: {p['returns']['window_default']}; {p['returns']['window_fashion']}. Non-returnable: {', '.join(p['returns']['non_returnable'])}.",
-        f"Exchanges: {p['exchanges']}.",
-        f"Refunds ({p['refunds']['trigger']}): UPI & wallet {p['refunds']['upi_wallet']}; cards & net banking {p['refunds']['cards_netbanking']}; COD orders {p['refunds']['cod']}.",
-        f"Payment debited but no order: {p['payment_debited_no_order']}.",
-        f"COD: orders up to {p['cod']['max_order_value']}; {p['cod']['handling_fee']} handling fee; {p['cod']['restrictions']}.",
-        f"Cancellation: {p['cancellation']}.",
-        f"Damaged/defective/wrong item: {p['damaged_wrong_item']}.",
-        f"Warranty: {p['warranty']}.",
-        f"Coupons: {'; '.join(p['coupons']['rules'])}; agent may offer a goodwill coupon up to {p['coupons']['goodwill_coupon_limit']}.",
-        f"Goodwill limits: Tier 1 {p['goodwill_limits']['tier1']}; Tier 2 {p['goodwill_limits']['tier2']}; {p['goodwill_limits']['above']}.",
-        "Escalation matrix: " + " → ".join(f"{e['level']} ({e['owner']}, {e['sla']})" for e in p["escalation_matrix"]) + ".",
-        f"Mandatory escalation: {'; '.join(p['mandatory_escalation_triggers'])}.",
-        f"Tone: {'; '.join(p['tone_guidelines'])}.",
-    ]
-    return "\n".join(lines)
+    return {
+        "company": f"Company: {p['brand']}: {p['type']}. Currency {p['currency']} ({p['currency_symbol']}).",
+        "ids": f"Order ID format {p['id_formats']['order_id']}; ticket ID format {p['id_formats']['ticket_id']}.",
+        "support": (
+            f"Support: chat {p['support_channels']['chat']} (first response {p['support_channels']['sla_chat_first_response']}); "
+            f"email {p['support_channels']['email']} ({p['support_channels']['sla_email_response']}); phone {p['support_channels']['phone']}."
+        ),
+        "membership": f"Membership: {p['membership']['name']} {p['membership']['price']}: {', '.join(p['membership']['benefits'])}.",
+        "delivery": f"Delivery: Standard {p['delivery']['standard']}; Express {p['delivery']['express']}; {p['delivery']['serviceability']}.",
+        "returns": f"Returns: {p['returns']['window_default']}; {p['returns']['window_fashion']}. Non-returnable: {', '.join(p['returns']['non_returnable'])}.",
+        "exchanges": f"Exchanges: {p['exchanges']}.",
+        "refunds": f"Refunds ({p['refunds']['trigger']}): UPI & wallet {p['refunds']['upi_wallet']}; cards & net banking {p['refunds']['cards_netbanking']}; COD orders {p['refunds']['cod']}.",
+        "payment_debited": f"Payment debited but no order: {p['payment_debited_no_order']}.",
+        "cod": f"COD: orders up to {p['cod']['max_order_value']}; {p['cod']['handling_fee']} handling fee; {p['cod']['restrictions']}.",
+        "cancellation": f"Cancellation: {p['cancellation']}.",
+        "damaged": f"Damaged/defective/wrong item: {p['damaged_wrong_item']}.",
+        "warranty": f"Warranty: {p['warranty']}.",
+        "coupons": f"Coupons: {'; '.join(p['coupons']['rules'])}; agent may offer a goodwill coupon up to {p['coupons']['goodwill_coupon_limit']}.",
+        "goodwill": f"Goodwill limits: Tier 1 {p['goodwill_limits']['tier1']}; Tier 2 {p['goodwill_limits']['tier2']}; {p['goodwill_limits']['above']}.",
+        "escalation": "Escalation matrix: " + " → ".join(f"{e['level']} ({e['owner']}, {e['sla']})" for e in p["escalation_matrix"]) + ".",
+        "mandatory": f"Mandatory escalation: {'; '.join(p['mandatory_escalation_triggers'])}.",
+        "tone": f"Tone: {'; '.join(p['tone_guidelines'])}.",
+    }
+
+
+# Always included: identity, ID formats, what the agent may offer, when to escalate, tone.
+_ALWAYS_SECTIONS = ("company", "ids", "goodwill", "escalation", "mandatory", "tone")
+
+# Policy sections each intent needs (None = the whole profile).
+INTENT_POLICY_SECTIONS: dict[str, tuple[str, ...] | None] = {
+    "order_status": ("delivery", "cancellation"),
+    "delivery_delay": ("delivery", "cancellation", "refunds"),
+    "return_request": ("returns", "refunds", "exchanges"),
+    "refund_status": ("refunds", "returns", "payment_debited"),
+    "exchange": ("exchanges", "returns"),
+    "damaged_or_wrong_item": ("damaged", "returns", "refunds", "warranty"),
+    "payment_failed": ("payment_debited", "refunds"),
+    "cod_issue": ("cod", "refunds", "cancellation"),
+    "cancellation": ("cancellation", "refunds"),
+    "coupon_or_offer": ("coupons", "membership"),
+    "account_login": ("support",),
+    "product_inquiry": ("delivery", "returns", "warranty"),
+    "warranty": ("warranty", "damaged", "returns"),
+    "seller_complaint": ("returns", "refunds", "damaged"),
+    "membership": ("membership", "delivery"),
+    "complaint": None,
+    "out_of_scope": (),
+}
+
+
+def policy_brief(intent: str | None = None) -> str:
+    """Prompt-ready COMPANY_PROFILE. With an intent, only the sections that intent
+    needs (plus the always-on ones); without one (or for unknown/general
+    complaints), the whole profile."""
+    sections = policy_sections()
+    wanted = INTENT_POLICY_SECTIONS.get(intent) if intent else None
+    if wanted is None:
+        return "\n".join(sections.values())
+    keep = set(_ALWAYS_SECTIONS) | set(wanted)
+    return "\n".join(line for key, line in sections.items() if key in keep)
 
 
 def scope_line() -> str:

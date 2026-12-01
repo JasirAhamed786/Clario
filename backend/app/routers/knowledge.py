@@ -18,14 +18,53 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
+from app.agents.knowledge_agent import explain_chunk
 from app.core.config import settings
 from app.services.mongo import mongo
 from app.services.rag import rag_service
 
 router = APIRouter(tags=["knowledge"])
+
+
+class KnowledgeExplainResponse(BaseModel):
+    why_relevant: str
+    source: str  # "llm" or "rule"
+    cached: bool
+
+
+@router.get("/knowledge/explain", response_model=KnowledgeExplainResponse)
+def explain_knowledge(
+    session_id: str,
+    turn_index: int,
+    index: int = Query(..., ge=0),
+):
+    """LLM explanation of why one recommended chunk is relevant, generated only
+    when the agent expands that card. Cached on the message, so it is generated
+    at most once per card. Falls back to the rule-based explanation."""
+    mongo.connect()
+    doc = mongo.messages.find_one({
+        "session_id": session_id, "role": "customer", "knowledge_result.turn_index": turn_index,
+    })
+    if not doc:
+        raise HTTPException(status_code=404, detail="No knowledge results for this turn")
+    results = (doc.get("knowledge_result") or {}).get("results") or []
+    if index >= len(results):
+        raise HTTPException(status_code=404, detail="No such knowledge result")
+    item = results[index]
+    if item.get("why_relevant_llm"):
+        return KnowledgeExplainResponse(why_relevant=item["why_relevant_llm"], source="llm", cached=True)
+
+    intent = (doc.get("intent_sentiment_result") or {}).get("intent") or ""
+    text = explain_chunk(doc.get("content", ""), item.get("chunk_text", ""), intent)
+    if not text:
+        return KnowledgeExplainResponse(why_relevant=item.get("why_relevant", ""), source="rule", cached=False)
+    mongo.messages.update_one(
+        {"_id": doc["_id"]}, {"$set": {f"knowledge_result.results.{index}.why_relevant_llm": text}}
+    )
+    return KnowledgeExplainResponse(why_relevant=text, source="llm", cached=False)
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 

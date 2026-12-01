@@ -443,6 +443,19 @@ export async function getCoachingFeed(sessionId: string): Promise<{ session_id: 
   return request<{ session_id: string; items: CoachingFeedItem[] }>(`/api/coaching/feed/${sessionId}`)
 }
 
+export interface KnowledgeExplanation {
+  why_relevant: string
+  /** "llm" (AI explanation, cached server-side) or "rule" (AI unavailable). */
+  source: string
+  cached: boolean
+}
+
+/** AI explanation for one knowledge card; called only when the card is expanded. */
+export async function explainKnowledge(sessionId: string, turnIndex: number, index: number): Promise<KnowledgeExplanation> {
+  const q = new URLSearchParams({ session_id: sessionId, turn_index: String(turnIndex), index: String(index) })
+  return request<KnowledgeExplanation>(`/api/knowledge/explain?${q}`)
+}
+
 export interface EscalationAlertItem {
   session_id: string
   turn_index: number

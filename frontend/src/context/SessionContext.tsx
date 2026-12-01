@@ -99,8 +99,12 @@ export interface KnowledgeResult {
     source_document: string
     relevance_score: number
     why_relevant: string
+    /** AI explanation, present once a card has been expanded (cached server-side). */
+    why_relevant_llm?: string
   }[]
   note?: string
+  /** The pipeline turn these results belong to (used to fetch AI explanations). */
+  turn_index?: number
 }
 
 export interface CoachingSuggestion {

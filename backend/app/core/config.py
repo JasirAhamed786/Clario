@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     REASONING_EFFORT_COACHING_HIGH_RISK: str = "medium"
     REASONING_EFFORT_SUMMARY: str = "medium"
 
+    # Coaching prompt budget: knowledge excerpts and conversation history.
+    COACHING_KB_CHUNKS: int = 2
+    COACHING_KB_CHARS: int = 700
+    COACHING_HISTORY_MESSAGES: int = 6
+
     # Output token caps per agent (reasoning tokens count towards them).
     MAX_TOKENS_SIMULATOR: int = 400
     MAX_TOKENS_INTENT: int = 400

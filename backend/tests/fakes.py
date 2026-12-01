@@ -95,11 +95,14 @@ class FakeCollection:
 
     def _apply(self, doc: dict, update: dict):
         for k, v in (update.get("$set") or {}).items():
-            cur = doc
+            cur: Any = doc
             parts = k.split(".")
             for p in parts[:-1]:
-                cur = cur.setdefault(p, {})
-            cur[parts[-1]] = copy.deepcopy(v)
+                cur = cur[int(p)] if isinstance(cur, list) else cur.setdefault(p, {})
+            if isinstance(cur, list):
+                cur[int(parts[-1])] = copy.deepcopy(v)
+            else:
+                cur[parts[-1]] = copy.deepcopy(v)
         for k, v in (update.get("$inc") or {}).items():
             doc[k] = doc.get(k, 0) + v
 
