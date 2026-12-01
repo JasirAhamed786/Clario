@@ -326,7 +326,12 @@ class GeminiClient:
         code = getattr(e, "code", None)
         if code == 429 or any(k in low for k in ("429", "rate limit", "resource_exhausted", "quota")):
             m = _GEMINI_RETRY_RE.search(text)
-            return RateLimitError(f"Gemini rate limited: {text[:300]}", float(m.group(1)) if m else None)
+            # Gemini sends no quota headers; the 429 body names the exhausted quota
+            # (e.g. ...PerMinute... / ...PerDay...) and its limit. Surface it in logs.
+            qid = re.search(r"'quotaId': '([^']+)'", text)
+            qval = re.search(r"'quotaValue': '([^']+)'", text)
+            quota = f" quota={qid.group(1)} limit={qval.group(1) if qval else '?'}" if qid else ""
+            return RateLimitError(f"Gemini rate limited:{quota} {text[:300]}", float(m.group(1)) if m else None)
         if code in (500, 502, 503, 504) or any(k in low for k in ("503", "unavailable", "overloaded")):
             return RateLimitError(f"Gemini unavailable: {text[:300]}")
         return LLMError(f"Gemini API error: {text[:300]}")
