@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.agents.summary_agent import run_summary_agent
 from app.services.mongo import mongo
+from app.utils.timeutil import utcnow
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -48,7 +49,7 @@ def generate_report(session_id: str):
         scenario=session.get("scenario", ""),
     )
 
-    now = dt.datetime.utcnow()
+    now = utcnow()
     report_fields = {
         "session_id": session_id,
         "mode": session.get("mode", "Simulator"),

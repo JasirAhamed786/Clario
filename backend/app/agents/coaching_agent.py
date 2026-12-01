@@ -149,7 +149,7 @@ Detected sentiment/emotion: {sentiment}
 Frustration score: {fr_score_text}
 
 Retrieved {brand()} knowledge-base excerpts:
-{kb_text}
+{wrap_untrusted(kb_text)}
 
 Generate a coaching suggestion. Output STRICT JSON ONLY."""
 

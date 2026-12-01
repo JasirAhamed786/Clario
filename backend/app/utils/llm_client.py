@@ -21,7 +21,7 @@ import json
 import re
 import threading
 import time
-from typing import Any, Callable, Generator
+from typing import Any, Callable
 
 from app.core.config import settings
 
@@ -271,22 +271,6 @@ class GroqClient:
         except Exception as e:
             print(f"[GroqClient] Unexpected error in generate_json (model={model}): {type(e).__name__}: {e}")
             return {"error": f"unexpected_error: {e}"}
-
-    def generate_stream(self, model: str, system_prompt: str, user_prompt: str, temperature: float = 0.7, max_tokens: int = 2048) -> Generator[str, None, None]:
-        if not self.api_key:
-            yield "[ERROR: GROQ_API_KEY not configured]"
-            return
-        try:
-            stream = self._get_client().chat.completions.create(
-                model=model, messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-                temperature=temperature, max_tokens=max_tokens, stream=True,
-            )
-            for chunk in stream:
-                delta = chunk.choices[0].delta
-                if delta and delta.content:
-                    yield delta.content
-        except Exception as e:
-            yield f"[Stream error: {e}]"
 
 
 _GEMINI_RETRY_RE = re.compile(r"retry(?:Delay)?['\"]?\s*[:=]?\s*['\"]?(\d+(?:\.\d+)?)s", re.IGNORECASE)

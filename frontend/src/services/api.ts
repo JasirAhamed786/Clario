@@ -259,14 +259,6 @@ export async function uploadKnowledgeBase(file: File): Promise<UploadKnowledgeRe
   return postForm<UploadKnowledgeResponse>('/api/knowledge/upload', formData)
 }
 
-export async function queryKnowledge(query: string, sourceDoc?: string): Promise<KnowledgeQueryResponse> {
-  return postJson<KnowledgeQueryResponse>('/api/knowledge/query', {
-    query,
-    top_k: 3,
-    filter_source_document: sourceDoc || null,
-  } as KnowledgeQueryRequest)
-}
-
 export async function startSimulator(data: SimulatorStartRequest): Promise<SimulatorStartResponse> {
   return postJson<SimulatorStartResponse>('/api/simulator/start', data)
 }
@@ -304,10 +296,6 @@ export async function replayNext(sessionId: string): Promise<ReplayNextResponse>
 export function isHttpStatus(err: unknown, ...statuses: number[]): boolean {
   const msg = err instanceof Error ? err.message : ''
   return statuses.some((s) => msg.startsWith(`HTTP ${s}`))
-}
-
-export async function fetchHealth(): Promise<{ status: string; domain: string; brand: string }> {
-  return request<{ status: string; domain: string; brand: string }>('/api/health')
 }
 
 // ─── Domain (ShopNest company profile) ────────────────────────────
@@ -422,10 +410,6 @@ export interface AnalyticsData {
 
 export async function getReports(): Promise<ReportsListResponse> {
   return request<ReportsListResponse>('/api/reports')
-}
-
-export async function getReport(id: string): Promise<ReportDoc> {
-  return request<ReportDoc>(`/api/reports/${id}`)
 }
 
 // Report generation runs an LLM over the whole transcript — allow longer.

@@ -79,5 +79,10 @@ class Settings(BaseSettings):
     LLM_MAX_RETRY_WAIT_S: float = 10.0
     LLM_TIMEOUT_S: float = 45.0
 
+    # Destructive admin endpoint POST /api/knowledge/delete-all (no auth in this app).
+    ALLOW_KB_DELETE_ALL: bool = False
+    # Uploads: PDFs with more pages are rejected (parsing is unbounded otherwise).
+    MAX_PDF_PAGES: int = 200
+
 
 settings = Settings()

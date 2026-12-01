@@ -1,4 +1,5 @@
 import sys
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +14,14 @@ for _stream in (sys.stdout, sys.stderr):
 from app.core.config import settings
 from app.core.domain import COMPANY_PROFILE, DOMAIN_NAME
 
-app = FastAPI(title=f"Clario: {DOMAIN_NAME} copilot for {COMPANY_PROFILE['brand']}")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    startup()
+    yield
+
+
+app = FastAPI(title=f"Clario: {DOMAIN_NAME} copilot for {COMPANY_PROFILE['brand']}", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -29,8 +37,8 @@ def health():
     return {"status": "ok", "domain": DOMAIN_NAME, "brand": COMPANY_PROFILE["brand"]}
 
 
-@app.on_event("startup")
-def startup_log():
+def startup() -> None:
+    """Connectivity check, indexes, provider log, knowledge auto-seed."""
     from app.services.mongo import mongo
 
     mongo.log_mongo_connection()

@@ -119,11 +119,13 @@ debug_test.py, debug_inspect_db.py   manual debugging scripts
 ```
 
 ### 4.1 LLM client (`utils/llm_client.py`)
-- `groq_client.generate_json(...)` uses Groq chat completions with `response_format=json_object`. It **never raises**; on failure it returns `{"error": ...}`.
-- `gemini_client.generate_json(...)` calls `models.generate_content`, with the system prompt prepended to the user prompt. It never raises; on error it returns `{"error", "results": [], "note"}`.
-- **Both retry** with exponential backoff (`RETRY_BASE_DELAY` × 2^attempt: 2 s, 4 s, 8 s; `MAX_RETRIES` = 3): Groq on `RateLimitError` (429); Gemini on transient errors (429 / rate limit / RESOURCE_EXHAUSTED / 503 / unavailable / overloaded).
+- **`llm.generate_json(agent=..., ...)`** (the `LLMRouter`) is what agents call. Each agent's provider comes from `AGENT_PROVIDER_<AGENT>` (`groq` | `gemini`) with per-provider model settings. Defaults: simulator and coaching → Groq; merged intent+escalation, knowledge explanations and summary → Gemini. It **never raises**; on failure it returns `{"error": ...}` and the agent falls back.
+- **Failover:** on a 429 / quota / overload error the same call is retried once on the other provider straight away, and the limited provider cools down for its `retry-after` (else 20 s). If every provider is limited, the primary is retried with the capped backoff. Other errors do not fail over.
+- **One retry layer:** SDK retries are disabled (Groq `max_retries=0`); `_retry_with_backoff` honours `retry-after` and caps the total wait at `LLM_MAX_RETRY_WAIT_S` (10 s).
+- **Reasoning:** gpt-oss on Groq gets `reasoning_effort` per agent (`REASONING_EFFORT_*`, low by default; medium for high-risk coaching). On Gemini, effort maps to a thinking budget (low 0, medium 1024, high 4096) added on top of the answer's cap; "lite" models get no thinking config. Output caps per agent: `MAX_TOKENS_*`. Groq `json_validate_failed` (output cut off) is retried once with low effort.
+- **Gemini** uses JSON response mode and a real `system_instruction`. Its free tier is limited to 15 requests/min **per model** (the 429 body names the quota; it is logged).
+- SDK clients are created once and reused. Every call is logged in one line (`[llm] provider model agent=... seconds in/out (reasoning) tpm_remaining`) and reported to `CALL_HOOKS` (used by the profiler and tests).
 - `_parse_json_response` strips code fences, tries a JSON parse, then falls back to a regex `{...}` match.
-- Both clients are created at import time. `rag_service` is also created at import, which loads the embedding model.
 
 ### 4.2 Agents (every agent has a non-LLM fallback and never raises)
 
@@ -132,10 +134,11 @@ All prompts are ShopNest-scoped (`scope_line()`, and `policy_brief()` where poli
 | Agent | Provider / temp | Inputs | Output |
 |---|---|---|---|
 | `simulator_agent.run_simulator_agent` | Groq, 0.7 | persona, product_context, scenario, user_agent_message, history (last 6), turn_index | `{customer_message, internal_frustration_level, turn_index: turn_index+1, metadata{tone,language}}` |
-| `intent_sentiment_agent` | Groq, 0.1 | customer message and last 3 messages | `{intent (one of the 17, normalized), emotion, frustration_score 0-100, satisfaction_trend}`; falls back to a word-boundary keyword heuristic |
-| `knowledge_agent` | Chroma top 3 (similarity ≥0.15) plus Gemini, 0.4 | query text (the customer message), intent, persona, product_context | `{agent, turn_index, results:[{chunk_text, source_document, relevance_score, why_relevant}]}`, or `note:"no relevant knowledge found"` |
-| `coaching_agent` | Groq, 0.3 | message, intent, emotion, frustration, session context, scenario, top KB chunks | `{suggested_response, tone_feedback, communication_tips[3], coaching_tips (alias), policy_references[≤4], knowledge_gap, confidence}` |
-| `escalation_agent` | Groq (`GROQ_INTENT_MODEL`), 0.2 | latest + last 4 customer messages, intent, emotion, frustration, product_context, turn_index | `{escalation_risk 0-100, risk_level, reasoning[≤3], triggers[], recommended_tier, recommended_action, alert_triggered}` |
+| `intent_escalation_agent` (used by the pipeline) | router (Gemini by default), 0.1 | latest customer message + last 6 messages, product_context | `{"intent_sentiment": <intent shape>, "escalation": <escalation shape>}` from ONE call; validation shared with the two agents below; their heuristics are the fallback |
+| `intent_sentiment_agent` (standalone; helpers reused) | Groq, 0.1 | customer message and last 3 messages | `{intent (one of the 17, normalized), emotion, frustration_score 0-100, satisfaction_trend}`; falls back to a word-boundary keyword heuristic |
+| `knowledge_agent` | Chroma top 3 (similarity ≥0.15), **no LLM** | query text (the customer message), intent | `{agent, turn_index, results:[{chunk_text, source_document, relevance_score, why_relevant, why_relevant_source:"rule"}]}`, or `note:"no relevant knowledge found"`. `why_relevant` = chunk topic + best-matching sentence; an LLM explanation is fetched only when a card is expanded (`GET /api/knowledge/explain`, cached on the message) |
+| `coaching_agent` | router (Groq by default), 0.3 | message, intent, emotion, frustration, risk level, session context, scenario, top 2 KB excerpts (~700 chars around the relevant fact), last 6 messages | `{suggested_response, tone_feedback, communication_tips[3], coaching_tips (alias), policy_references[≤4], knowledge_gap, confidence}`; the system prompt carries only the policy sections the intent needs |
+| `escalation_agent` (standalone; helpers reused) | Groq (`GROQ_INTENT_MODEL`), 0.2 | latest + last 4 customer messages, intent, emotion, frustration, product_context, turn_index | `{escalation_risk 0-100, risk_level, reasoning[≤3], triggers[], recommended_tier, recommended_action, alert_triggered}` |
 | `summary_agent` | Gemini, 0.3 | full transcript, product_context, scenario | `{interaction_summary, rubric_scores{}, resolution_quality_score, sentiment_journey[], coaching_recommendations, escalation_triggers, knowledge_gaps, is_fallback, generated_at}` |
 
 More detail:
@@ -147,17 +150,17 @@ More detail:
 - **Summary:** QA rubric keys `policy_accuracy`, `empathy`, `resolution`, `first_contact_resolution`, `escalation_handling` (each 0–100). On LLM error / missing key it returns a **fallback** with `is_fallback: true` and **no score** (`resolution_quality_score: null`), which analytics exclude.
 
 ### 4.3 Pipeline (`orchestration/pipeline.py`, `run_pipeline`)
-This is plain Python with a ThreadPoolExecutor, not LangGraph, despite what the module docstring says. The steps:
+Plain Python. The steps for one customer message:
 
 1. The message to analyse is the latest customer message in the history, or the input message if there is none.
 2. **Simulator mode only:** the simulator generates the new customer reply, which then becomes the message to analyse.
-3. The intent agent runs (skipped, with an `out_of_scope` placeholder, if there is no customer text).
-4. In Manual or Replay mode, the input message is copied into `customer_simulation.customer_message`, and frustration is taken from the intent result.
-5. The knowledge agent runs for **every intent except `out_of_scope`** (`should_retrieve_knowledge`).
-6. **Knowledge and Escalation run in parallel**, then **Coaching** runs using the knowledge results.
+3. **Fast path** (`orchestration/fast_path.py`): trivial messages ("ok", "thanks", "hi", emoji) make **zero LLM calls**; the previous turn's intent, knowledge and escalation are reused (keyword floor re-applied) and a templated reply is returned, all with the usual shapes plus `source:"rule"`. Only when the message is made entirely of trivial phrases (no digits, order IDs or domain/complaint words), the previous agent message was not a question, and the previous turn's risk was low. In Manual mode the agent's replies are not stored, so "ok"/"yes"/👍 mid-conversation always run the full pipeline. `FAST_PATH_ENABLED` turns it off.
+4. **Intent + escalation in ONE LLM call** (skipped, with rule-based results, if there is no customer text).
+5. In Manual or Replay mode, the input message is copied into `customer_simulation.customer_message`, and frustration is taken from the intent result.
+6. Knowledge retrieval runs for **every intent except `out_of_scope`** (no LLM call), then **Coaching** runs with the knowledge results and the escalation level (high risk → more reasoning).
 7. It returns `{session_id, mode, turn_index, intent_sentiment, knowledge, coaching, escalation, customer_simulation}`.
 
-`_safe_run_agent` wraps each agent and returns an error dict instead of raising.
+`_safe_run_agent` wraps each agent and returns an error dict instead of raising. A normal turn makes 2 LLM calls (3 in Simulator mode); measured ~2.5–6 s at a human pace (see `docs/audit/`).
 
 ### 4.4 RAG (`services/rag.py`) and seeding (`services/kb_seed.py`)
 - A single shared cosine-distance collection, `clario_knowledge_base`. Embeddings are computed locally and passed to Chroma.
@@ -182,7 +185,9 @@ This is plain Python with a ThreadPoolExecutor, not LangGraph, despite what the 
 
 Session notes: on create, `product_context` is built as "ShopNest {category} order worth ₹{value}, paid via {method}" unless legacy free text is sent; `scenario` stores the preset label; a persona id is stored as its label. Missing fields fall back to `DEFAULT_SESSION`. Old (pre-revamp, general-domain) sessions lack the four e-commerce fields and still load.
 
-No indexes are created.
+Indexes are created idempotently at startup (`mongo.ensure_indexes()`): `messages(session_id, turn_index, role)` **unique** (created non-unique, with a log line, if legacy duplicate rows exist), `messages(role, escalation_result.risk_level, created_at)` for alerts, `reports(session_id)` unique, `reports(created_at)`, `sessions(created_at)`.
+
+Turn requests are idempotent: `/conversation/turn` claims the turn's message atomically; a retry of a processed turn returns the stored result (no LLM calls), and a different message for an existing turn, or a turn still being processed, returns 409. Uploading a replay transcript clears that session's previous messages, and `/replay/next` claims each line atomically.
 
 ### 4.6 Turn-index convention (unchanged)
 - **Simulator:**
@@ -314,14 +319,11 @@ Sidebar groups: Workspace (Console, Coaching, Escalations), Insights (Reports, A
 
 ## 7. Known remaining issues (not yet fixed)
 - **Backend:**
-  - No auth anywhere (including `delete-all`).
-  - Re-uploading a replay transcript keeps old message documents.
-  - `/reports/generate` returns `_id` = session_id while the stored `_id` differs.
-  - Deprecated APIs remain: `@app.on_event` in `app/main.py`, `datetime.utcnow()`.
-  - `/knowledge/query` `filter_category` never matches (no category metadata).
-  - The pipeline module docstring still mentions LangGraph.
-- **Dead code:** `models/schemas.py`, `LLMRequest`/`ModelTier`/`Provider` in `llm_client.py`, `mongo.ensure_collections`, the legacy `/simulator/message` endpoint, and unused frontend API functions (`queryKnowledge`, `fetchHealth`).
-- **Tests:** routers and the Replay/Manual flows have little direct coverage; the frontend has no tests.
+  - No authentication anywhere. The destructive `POST /knowledge/delete-all` is disabled unless `ALLOW_KB_DELETE_ALL=true`.
+  - The `Clario` database has legacy duplicate `(session_id, turn_index, role)` messages (from before the turn-ordering fix), so that index is non-unique until they are cleaned up.
+  - Gemini free tier: 15 requests/min per model; heavy Groq throttling plus fast stepping can exhaust it, and agents then fall back to heuristics.
+- **Frontend:** the session context is one large object rebuilt on every state change (every consumer re-renders); requests can't be cancelled by callers (`request()` owns the AbortSignal).
+- **Tests:** the frontend has no tests.
 
 ## 8. Conventions for working on this repo
 - Windows, with PowerShell as the shell. The backend runs from `backend/` using the `.venv` Python 3.12 interpreter.

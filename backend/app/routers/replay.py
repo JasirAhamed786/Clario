@@ -22,7 +22,6 @@ Transcript format accepted by /replay/upload:
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -31,6 +30,7 @@ from pydantic import BaseModel
 
 from app.orchestration.pipeline import run_pipeline
 from app.services.mongo import mongo
+from app.utils.timeutil import utcnow
 
 router = APIRouter(tags=["replay"])
 
@@ -106,7 +106,7 @@ def upload_replay_transcript(
             "session_id": session_id,
             "turns": turns,
             "position": 0,
-            "uploaded_at": dt.datetime.utcnow(),
+            "uploaded_at": utcnow(),
         }},
         upsert=True,
     )
@@ -196,7 +196,7 @@ def replay_next(session_id: str = Form(...)):
     content = current.get("content", "")
     turn_index = position
 
-    now = dt.datetime.utcnow()
+    now = utcnow()
     existing = mongo.messages.find_one({
         "session_id": session_id, "turn_index": turn_index, "role": role,
     })

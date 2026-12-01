@@ -387,6 +387,9 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
               role: 'agent',
               content: agentMessage,
               turnIndex: customerTurnIndex - 1,
+              // Keep the tempId: it is the bubble's React key, so the confirmed
+              // message doesn't remount (flicker) when it replaces the optimistic one.
+              tempId: agentMessageTempId,
               createdAt: new Date().toISOString(),
             }
           }
@@ -414,7 +417,9 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
           },
         ]
       }
-      nextMessages = [...nextMessages, customerMsg]
+      // An empty simulated reply is not persisted by the backend: don't show an
+      // empty bubble, and keep the next turn index aligned with the database.
+      if (customerMessage) nextMessages = [...nextMessages, customerMsg]
 
       const historyEntry: EscalationHistoryEntry = escalation
         ? {
@@ -451,7 +456,7 @@ function reducer(state: SessionState, action: SessionAction): SessionState {
         // (N+1)'s agent message reuses the same turn_index as round
         // N's customer message, causing duplicate turn labels in the
         // Reports/Summary Agent's sentiment journey.
-        turnCount: customerTurnIndex + 1,
+        turnCount: customerMessage ? customerTurnIndex + 1 : customerTurnIndex,
       }
     }
     case 'TURN_ERROR': {
@@ -687,6 +692,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // one request instead of racing each other (F3).
   const inflightLoads = useRef(new Map<string, Promise<void>>())
 
+  // A session created by a start attempt that then failed (reused on retry).
+  const pendingStart = useRef<{ key: string; sessionId: string } | null>(null)
+
   const loadSession = useCallback(async (sessionId: string): Promise<void> => {
     const id = sessionId.trim()
     const existing = inflightLoads.current.get(id)
@@ -816,9 +824,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // ── startSession: create a new session + (Simulator only) start the simulator ──
       async startSession(config: SessionConfig) {
         try {
-          // 1. Create the session
-          const sessionResult = await createSession(config)
-          const sessionId = sessionResult.session_id
+          // 1. Create the session. If a previous attempt with the same config
+          // created it but then failed (e.g. the simulator call), reuse it
+          // instead of orphaning it and creating another one (F13).
+          const key = JSON.stringify(config)
+          const reuse = pendingStart.current?.key === key ? pendingStart.current.sessionId : null
+          const sessionId = reuse ?? (await createSession(config)).session_id
+          pendingStart.current = { key, sessionId }
           // Read back the stored session: the backend derives
           // product_context / scenario from the e-commerce fields.
           const detail = await getSession(sessionId)
@@ -867,6 +879,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             paymentMethod: detail.payment_method ?? null,
           })
           storeActiveSession(sessionId)
+          pendingStart.current = null
         } catch (err) {
           // Propagate so the caller can surface the error in the UI form.
           const msg = err instanceof Error ? err.message : 'Failed to start session'

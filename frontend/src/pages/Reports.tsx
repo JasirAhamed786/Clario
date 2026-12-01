@@ -23,10 +23,9 @@ export default function Reports() {
   useEffect(load, [load])
 
   const selectedId = params.get('session')
-  const selected = useMemo(
-    () => reports?.find((r) => r.session_id === selectedId) ?? reports?.[0] ?? null,
-    [reports, selectedId],
-  )
+  const requested = useMemo(() => reports?.find((r) => r.session_id === selectedId) ?? null, [reports, selectedId])
+  const missingRequested = !!selectedId && !!reports && !requested
+  const selected = requested ?? reports?.[0] ?? null
 
   return (
     <div className="space-y-6">
@@ -37,11 +36,22 @@ export default function Reports() {
         title="QA reports"
         description="Post-interaction reviews scored against the ShopNest QA rubric: policy accuracy, empathy, resolution, first-contact resolution and escalation handling."
         actions={
-          <Button variant="secondary" icon={<RefreshCw className="h-4 w-4" aria-hidden />} onClick={load}>
+          <Button
+            variant="secondary"
+            icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+            onClick={load}
+            loading={reports === null && !error}
+          >
             Refresh
           </Button>
         }
       />
+
+      {missingRequested && (
+        <p className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning-text">
+          No report exists yet for session {selectedId?.slice(0, 8)}. Showing the most recent report instead.
+        </p>
+      )}
 
       {error ? (
         <ErrorState title="Could not load reports" message={error} onRetry={load} />

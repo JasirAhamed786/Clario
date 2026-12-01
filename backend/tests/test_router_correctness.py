@@ -60,11 +60,11 @@ def test_retry_with_different_text_is_a_conflict(env, monkeypatch):
 
 
 def test_turn_being_processed_is_a_conflict(env, monkeypatch):
-    import datetime as dt
+    from app.utils.timeutil import utcnow
 
     env.sessions.insert_one({"_id": "s1", "mode": "Manual"})
     env.messages.insert_one({"_id": "m0", "session_id": "s1", "turn_index": 0, "role": "customer",
-                             "content": "hello there", "processing": True, "processing_at": dt.datetime.utcnow()})
+                             "content": "hello there", "processing": True, "processing_at": utcnow()})
     pipe = MagicMock()
     monkeypatch.setattr(conversation, "run_pipeline", pipe)
     with pytest.raises(HTTPException) as e:

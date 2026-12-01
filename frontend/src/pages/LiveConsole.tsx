@@ -557,7 +557,7 @@ function SignalCell({ tone, label, value }: { tone: Tone; label: string; value: 
   )
 }
 
-function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Record<string, string>; self: boolean }) {
+const Bubble = React.memo(function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Record<string, string>; self: boolean }) {
   const isAgent = m.role === 'agent'
   return (
     <div className={cn('flex gap-3', isAgent && 'flex-row-reverse')}>
@@ -592,4 +592,4 @@ function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Reco
       </div>
     </div>
   )
-}
+})

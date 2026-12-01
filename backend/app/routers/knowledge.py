@@ -14,6 +14,7 @@ query) is preserved and improved.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -25,8 +26,17 @@ from app.agents.knowledge_agent import explain_chunk
 from app.core.config import settings
 from app.services.mongo import mongo
 from app.services.rag import rag_service
+from app.utils.timeutil import utcnow
 
 router = APIRouter(tags=["knowledge"])
+
+
+def safe_filename(name: str | None) -> str:
+    """Base name only, safe characters, bounded length (it becomes Chroma IDs/metadata)."""
+    base = Path((name or "").replace("\\", "/")).name
+    stem, suffix = Path(base).stem, Path(base).suffix.lower()
+    stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", stem).strip(" ._") or "upload"
+    return f"{stem[:100]}{suffix}"
 
 
 class KnowledgeExplainResponse(BaseModel):
@@ -114,7 +124,7 @@ def upload_knowledge(
     """
     mongo.connect()
 
-    filename = file.filename or "upload"
+    filename = safe_filename(file.filename)
     suffix = Path(filename).suffix.lower()
 
     if suffix not in [".pdf", ".txt", ".md"]:
@@ -141,7 +151,7 @@ def upload_knowledge(
         embeddings=embeddings,
     )
 
-    now = dt.datetime.utcnow()
+    now = utcnow()
     # Re-uploading a file replaces its chunks (see store_in_chroma), so keep
     # one knowledge_docs record per filename as well.
     mongo.knowledge_docs.update_one(
@@ -178,10 +188,11 @@ def query_knowledge(req: KnowledgeQueryRequest):
 
     # Build optional metadata filter
     filter_metadata = None
+    if req.filter_category:
+        # No category metadata is stored, so this filter could never match.
+        raise HTTPException(status_code=400, detail="filter_category is not supported; use filter_source_document")
     if req.filter_source_document:
         filter_metadata = {"source_document": req.filter_source_document}
-    elif req.filter_category:
-        filter_metadata = {"category": req.filter_category}
 
     results = rag_service.query_chroma(
         query=req.query,
@@ -246,7 +257,13 @@ def get_knowledge_stats():
 
 @router.post("/knowledge/delete-all")
 def delete_all_knowledge():
-    """Delete all knowledge base data and recreate the collection."""
+    """Delete all knowledge base data and recreate the collection.
+
+    The app has no authentication, so this destructive endpoint is disabled
+    unless ALLOW_KB_DELETE_ALL=true (use scripts/seed_ecommerce_kb --reset
+    for routine resets)."""
+    if not settings.ALLOW_KB_DELETE_ALL:
+        raise HTTPException(status_code=403, detail="Disabled. Set ALLOW_KB_DELETE_ALL=true to enable this endpoint.")
     rag_service.delete_collection()
     mongo.connect()
     mongo.knowledge_docs.delete_many({})

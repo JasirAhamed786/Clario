@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 
 from app.orchestration.pipeline import run_pipeline
 from app.services.mongo import mongo
+from app.utils.timeutil import utcnow
 
 router = APIRouter(tags=["conversation"])
 
@@ -82,7 +83,7 @@ def conversation_turn(req: ConversationTurnRequest):
     if not req.user_message.strip():
         raise HTTPException(status_code=400, detail="user_message must not be empty")
 
-    now = dt.datetime.utcnow()
+    now = utcnow()
 
     # Load the authoritative session doc (Bug A). Prefer stored values so the
     # pipeline always runs with the config the user actually saved — never stale

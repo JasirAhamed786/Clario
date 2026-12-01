@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Lightbulb, MessagesSquare, RefreshCw } from 'lucide-react'
 import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, Skeleton } from '../components/ui'
@@ -15,12 +15,26 @@ export default function CoachingFeed() {
   const [items, setItems] = useState<CoachingFeedItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(() => {
-    if (!s.sessionId) return
+  // Only the latest session's response may land (a slow response for a previous
+  // session must not render under the new session's header).
+  const currentSession = useRef(s.sessionId)
+  currentSession.current = s.sessionId
+  useEffect(() => {
+    setItems(null)
     setError(null)
-    getCoachingFeed(s.sessionId)
-      .then((r) => setItems(r.items))
-      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load coaching'))
+  }, [s.sessionId])
+
+  const load = useCallback(() => {
+    const sid = s.sessionId
+    if (!sid) return
+    setError(null)
+    getCoachingFeed(sid)
+      .then((r) => {
+        if (currentSession.current === sid) setItems(r.items)
+      })
+      .catch((e) => {
+        if (currentSession.current === sid) setError(e instanceof Error ? e.message : 'Could not load coaching')
+      })
   }, [s.sessionId])
 
   // Reload whenever a new turn completes.

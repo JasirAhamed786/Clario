@@ -1,12 +1,12 @@
 """
 simulator.py
 
-Milestone 2 — Customer Simulator Agent endpoints with real pipeline integration.
+Simulator session start: generates (or returns) the opening customer message.
+Turns go through /conversation/turn.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -14,8 +14,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.agents.simulator_agent import run_simulator_agent
-from app.orchestration.pipeline import run_pipeline
 from app.services.mongo import mongo
+from app.utils.timeutil import utcnow
 
 router = APIRouter(tags=["simulator"])
 
@@ -32,24 +32,6 @@ class SimulatorStartResponse(BaseModel):
     session_id: str
     thread_id: str
     messages: list[dict[str, Any]]
-
-
-class SimulatorTurnRequest(BaseModel):
-    session_id: str
-    thread_id: str
-    user_message: str = Field(..., min_length=1)
-    turn_index: int = 0
-
-
-class SimulatorTurnResponse(BaseModel):
-    session_id: str
-    thread_id: str
-    turn_index: int
-    customer_message: str
-    metadata: dict[str, Any]
-    intent_sentiment: dict[str, Any] | None = None
-    knowledge: dict[str, Any] | None = None
-    frustration_level: int | None = None
 
 
 @router.post("/simulator/start", response_model=SimulatorStartResponse)
@@ -123,7 +105,7 @@ def start_simulator(req: SimulatorStartRequest):
         "turn_index": 0,
         "role": "customer",
         "content": customer_msg,
-        "created_at": dt.datetime.utcnow(),
+        "created_at": utcnow(),
         "frustration_level": frustration_level,
     })
 
@@ -137,103 +119,4 @@ def start_simulator(req: SimulatorStartRequest):
         "session_id": req.session_id,
         "thread_id": thread_id,
         "messages": [welcome],
-    }
-
-
-@router.post("/simulator/message", response_model=SimulatorTurnResponse)
-def simulator_message(req: SimulatorTurnRequest):
-    mongo.connect()
-
-    if not req.user_message.strip():
-        raise HTTPException(status_code=400, detail="user_message must not be empty")
-
-    now = dt.datetime.utcnow()
-
-    # Validate the session before writing anything (avoids orphan messages).
-    session = mongo.sessions.find_one({"_id": req.session_id})
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    # 1. Persist the human agent's message
-    existing_agent = mongo.messages.find_one({
-        "session_id": req.session_id,
-        "turn_index": req.turn_index,
-        "role": "agent",
-    })
-    
-    if not existing_agent:
-        mongo.messages.insert_one({
-            "_id": str(uuid4()),
-            "session_id": req.session_id,
-            "turn_index": req.turn_index,
-            "role": "agent",
-            "content": req.user_message,
-            "created_at": now,
-        })
-
-    # 2. Use this turn's feedback from the pipeline as the single source of truth.
-    customer_turn_index = req.turn_index
-
-    # 3. Pull history and pass it to the pipeline for context.
-    conversation_history = list(
-        mongo.messages.find({"session_id": req.session_id}).sort("turn_index", 1)
-    )
-
-    # 4. Run the pipeline (NOT skipping the simulator) so it generates the fresh
-    #    customer message; it is persisted below.
-    pipeline_result = run_pipeline(
-        session_id=req.session_id,
-        mode=session.get("mode", "Simulator"),
-        input_message=req.user_message,
-        product_context=session.get("product_context", ""),
-        scenario=session.get("scenario", ""),
-        persona=session.get("persona"),
-        conversation_history=conversation_history,
-        turn_index=customer_turn_index,
-        skip_simulator=False,  # <-- Let the pipeline generate the fresh customer message
-    )
-
-    intent_sent = pipeline_result.get("intent_sentiment", {})
-    knowledge = pipeline_result.get("knowledge", {})
-    customer_sim = pipeline_result.get("customer_simulation", {})
-
-    actual_customer_message = customer_sim.get("customer_message", "")
-    if customer_sim.get("turn_index") is not None:
-        customer_turn_index = customer_sim.get("turn_index")
-
-    current_frustration = customer_sim.get(
-        "internal_frustration_level",
-        intent_sent.get("frustration_score", 30) if intent_sent else 30,
-    )
-
-    # 5. Persist the simulated customer reply (idempotent), mirroring
-    #    /conversation/turn so this endpoint no longer loses data.
-    if actual_customer_message and not mongo.messages.find_one({
-        "session_id": req.session_id,
-        "turn_index": customer_turn_index,
-        "role": "customer",
-    }):
-        mongo.messages.insert_one({
-            "_id": str(uuid4()),
-            "session_id": req.session_id,
-            "turn_index": customer_turn_index,
-            "role": "customer",
-            "content": actual_customer_message,
-            "created_at": now,
-            "intent_sentiment_result": intent_sent,
-            "knowledge_result": knowledge,
-            "coaching_result": pipeline_result.get("coaching"),
-            "escalation_result": pipeline_result.get("escalation"),
-            "frustration_level": current_frustration,
-        })
-
-    return {
-        "session_id": req.session_id,
-        "thread_id": req.thread_id,
-        "turn_index": customer_turn_index,
-        "customer_message": actual_customer_message,
-        "metadata": {"tone": intent_sent.get("emotion", "neutral") if intent_sent else "neutral"},
-        "intent_sentiment": intent_sent,
-        "knowledge": knowledge,
-        "frustration_level": current_frustration,
     }

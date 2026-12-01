@@ -10,6 +10,7 @@ based on the agent's tone. Uses strict JSON generation for safety.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from app.core.config import settings
 from app.core.domain import INJECTION_GUARD, brand, describe_session_context, get_persona, wrap_untrusted
@@ -153,14 +154,19 @@ Generate the NEXT customer message as your assigned persona in STRICT JSON forma
             )
             
             if isinstance(result, dict) and "customer_message" in result:
-                customer_message = result.get("customer_message", "").strip()
-                final_frustration = int(result.get("internal_frustration_level", baseline_frustration))
+                customer_message = str(result.get("customer_message") or "").strip()
+                try:
+                    final_frustration = int(float(result.get("internal_frustration_level", baseline_frustration)))
+                except (TypeError, ValueError):
+                    final_frustration = baseline_frustration
     except Exception as e:
         print(f"[simulator_agent] API error: {e}")
 
     # Fallback if generation failed
     if not customer_message:
-        customer_message = f"Hi, I need help with my {brand()} order SN-4827163. Can you check what is going on?"
+        known = re.findall(r"\bSN-\d{7}\b", " ".join(str(m.get("content", "")) for m in conversation_history or []))
+        order_ref = known[-1] if known else "SN-4827163"
+        customer_message = f"Hi, I need help with my {brand()} order {order_ref}. Can you check what is going on?"
         final_frustration = min(100, baseline_frustration + 10)
 
     # Clean up any stray quotes
