@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # Gemini model
     GEMINI_KNOWLEDGE_MODEL: str = "gemini-3.5-flash-lite"
 
+    # Trivial messages ("ok", "thanks", "hi", emoji) skip the LLM pipeline.
+    FAST_PATH_ENABLED: bool = True
+
     # Reasoning effort for gpt-oss models on Groq ("low" | "medium" | "high").
     # Default effort spends ~65% of output tokens on hidden reasoning; "low" is
     # enough for classification and short replies. High-risk turns get more.

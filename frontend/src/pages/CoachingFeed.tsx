@@ -86,7 +86,11 @@ export default function CoachingFeed() {
                   {it.intent && (
                     <Badge tone={it.intent === 'out_of_scope' ? 'neutral' : 'primary'}>{humanize(it.intent, domain?.intent_labels)}</Badge>
                   )}
-                  {it.coaching?.confidence != null && <Badge tone="accent">{Math.round(it.coaching.confidence * 100)}% confident</Badge>}
+                  {it.coaching?.source === 'rule' ? (
+                    <Badge tone="neutral">Quick reply (no AI)</Badge>
+                  ) : (
+                    it.coaching?.confidence != null && <Badge tone="accent">{Math.round(it.coaching.confidence * 100)}% confident</Badge>
+                  )}
                 </div>
                 <p className="text-sm text-ink-muted">
                   <span className="font-medium text-ink">Customer:</span> {it.customer_message}

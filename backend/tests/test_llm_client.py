@@ -155,7 +155,23 @@ def test_call_hook_receives_usage():
     assert events[0]["remaining_tokens"] == "7000"
 
 
-def test_gemini_requests_json_and_system_instruction():
+@pytest.fixture
+def fake_genai(monkeypatch):
+    """Lightweight stand-in for google.genai (the real import takes 5-100 s)."""
+    import sys
+    import types as pytypes
+
+    fake_types = pytypes.ModuleType("google.genai.types")
+    fake_types.GenerateContentConfig = lambda **kw: SimpleNamespace(**kw)
+    fake_types.HttpOptions = lambda **kw: SimpleNamespace(**kw)
+    fake_pkg = pytypes.ModuleType("google.genai")
+    fake_pkg.types = fake_types
+    monkeypatch.setitem(sys.modules, "google.genai", fake_pkg)
+    monkeypatch.setitem(sys.modules, "google.genai.types", fake_types)
+    return fake_pkg
+
+
+def test_gemini_requests_json_and_system_instruction(fake_genai):
     seen = {}
 
     def generate_content(**kw):

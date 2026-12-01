@@ -111,6 +111,8 @@ export interface CoachingSuggestion {
   policy_references?: string[]
   knowledge_gap?: string
   confidence?: number
+  /** "rule" when the backend fast path answered a trivial message without an LLM. */
+  source?: string
 }
 
 export interface EscalationResult {
@@ -629,6 +631,7 @@ function mapCoaching(raw: any): CoachingSuggestion | null {
     policy_references: Array.isArray(raw.policy_references) ? raw.policy_references : [],
     knowledge_gap: raw.knowledge_gap || undefined,
     confidence: raw.confidence,
+    source: raw.source,
   }
 }
 

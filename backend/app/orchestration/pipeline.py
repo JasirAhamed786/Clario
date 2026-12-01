@@ -56,6 +56,8 @@ from app.agents.knowledge_agent import run_knowledge_agent
 from app.agents.simulator_agent import run_simulator_agent
 from app.agents.coaching_agent import run_coaching_agent
 from app.agents.escalation_agent import run_escalation_agent
+from app.core.config import settings
+from app.orchestration.fast_path import build_fast_path_results, classify_fast_path
 
 
 def run_pipeline(
@@ -170,7 +172,21 @@ def run_pipeline(
 
     skip_intent = not customer_message_to_analyze or not customer_message_to_analyze.strip()
 
-    if skip_intent:
+    # Fast path: trivial messages ("ok", "thanks", "hi", emoji) skip every LLM
+    # call and reuse the previous turn's analysis (see fast_path.py for the
+    # exact conditions). Results keep the agents' shapes plus source="rule".
+    fast_category = None
+    if settings.FAST_PATH_ENABLED and not skip_intent:
+        fast_category = classify_fast_path(customer_message_to_analyze, conversation_history)
+    fast_results: dict[str, dict] | None = None
+    if fast_category:
+        print(f"[pipeline] FAST PATH ({fast_category}): no LLM calls for this turn")
+        fast_results = build_fast_path_results(
+            category=fast_category, message=customer_message_to_analyze,
+            turn_index=turn_index, history=conversation_history,
+        )
+        intent_sentiment = fast_results["intent_sentiment"]
+    elif skip_intent:
         print("[pipeline] Intent & Sentiment SKIPPED — no customer message to analyze")
         intent_sentiment = {
             "agent": "intent_sentiment",
@@ -211,6 +227,18 @@ def run_pipeline(
                 customer_simulation.get("internal_frustration_level", 35),
             ),
             "note": f"{mode} mode — message supplied externally, not simulator-generated",
+        }
+
+    if fast_results is not None:
+        return {
+            "session_id": session_id,
+            "mode": mode,
+            "turn_index": turn_index,
+            "intent_sentiment": fast_results["intent_sentiment"],
+            "knowledge": fast_results["knowledge"],
+            "coaching": fast_results["coaching"],
+            "escalation": fast_results["escalation"],
+            "customer_simulation": customer_simulation,
         }
 
     # ============================================================

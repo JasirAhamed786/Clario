@@ -94,6 +94,8 @@ export interface ConversationTurnResponse {
     policy_references?: string[]
     knowledge_gap?: string
     confidence?: number
+    /** "rule" when the backend fast path answered a trivial message without an LLM. */
+    source?: string
   }
   escalation: {
     escalation_risk: number

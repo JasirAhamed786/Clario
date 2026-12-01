@@ -391,7 +391,9 @@ export default function LiveConsole() {
               tone="green"
               icon={<Lightbulb className="h-4 w-4" aria-hidden />}
               action={
-                coaching?.confidence != null && coaching.suggested_response ? (
+                coaching?.source === 'rule' && coaching.suggested_response ? (
+                  <Badge tone="neutral">Quick reply (no AI)</Badge>
+                ) : coaching?.confidence != null && coaching.suggested_response ? (
                   <Badge tone="green">{Math.round(coaching.confidence * 100)}% confident</Badge>
                 ) : undefined
               }
