@@ -93,6 +93,11 @@ class MongoService:
                         created.append(self.db[collection].create_index(keys, **fallback))
                     except Exception as e2:
                         print(f"[mongo] Could not create index {options.get('name')} on {collection}: {e2}")
+                elif options.get("unique") and getattr(e, "code", None) in (85, 86):
+                    # A non-unique index with this name already exists (created by the
+                    # fallback above on an earlier start): expected, keep it.
+                    print(f"[mongo] Index {options['name']} on {collection} exists non-unique "
+                          f"(duplicate legacy rows); keeping it.")
                 else:
                     print(f"[mongo] Could not create index {options.get('name')} on {collection}: {e}")
             except Exception as e:  # pragma: no cover - defensive
