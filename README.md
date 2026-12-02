@@ -119,6 +119,8 @@ The database name in `MONGODB_URI` is the one Clario uses. Then run:
 uvicorn app.main:app --reload --port 8000
 ```
 
+> **Windows:** `--reload` can hang after a file change (the old worker never exits and requests stall). Stop the server with Ctrl+C and start it again.
+
 Health check: `GET http://localhost:8000/api/health`. On first start with an empty Chroma collection, the ShopNest knowledge pack is **auto-seeded**.
 
 ### Frontend
