@@ -30,7 +30,7 @@ from fastapi import APIRouter, HTTPException
 from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field
 
-from app.orchestration.pipeline import run_pipeline
+from app.orchestration.pipeline import HISTORY_PROJECTION, run_pipeline
 from app.services.mongo import mongo
 from app.utils.timeutil import utcnow
 
@@ -145,7 +145,7 @@ def conversation_turn(req: ConversationTurnRequest):
     try:
         # Conversation history for context (includes the message just inserted above).
         conversation_history = list(
-            mongo.messages.find({"session_id": req.session_id}).sort("turn_index", 1)
+            mongo.messages.find({"session_id": req.session_id}, HISTORY_PROJECTION).sort("turn_index", 1)
         )
         out = run_pipeline(
             session_id=req.session_id,

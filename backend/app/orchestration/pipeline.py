@@ -44,6 +44,12 @@ from app.core.config import settings
 from app.orchestration.fast_path import build_fast_path_results, classify_fast_path
 
 
+# What the pipeline reads from stored history: the agents use role/content,
+# the fast path the previous turn's results, the simulator frustration_level.
+# Past coaching results are never read, so they are not loaded on every turn.
+HISTORY_PROJECTION = {"coaching_result": 0}
+
+
 def run_pipeline(
     *,
     session_id: str,

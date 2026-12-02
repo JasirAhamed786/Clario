@@ -14,7 +14,8 @@ def get_coaching_feed(session_id: str):
     """Coaching suggestions persisted on this session's customer messages, newest first."""
     mongo.connect()
     docs = mongo.messages.find(
-        {"session_id": session_id, "role": "customer", "coaching_result": {"$exists": True, "$ne": None}}
+        {"session_id": session_id, "role": "customer", "coaching_result": {"$exists": True, "$ne": None}},
+        {"turn_index": 1, "content": 1, "intent_sentiment_result.intent": 1, "coaching_result": 1},
     ).sort("turn_index", -1)
     return {
         "session_id": session_id,

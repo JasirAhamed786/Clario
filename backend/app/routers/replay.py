@@ -28,7 +28,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 
-from app.orchestration.pipeline import run_pipeline
+from app.orchestration.pipeline import HISTORY_PROJECTION, run_pipeline
 from app.services.mongo import mongo
 from app.utils.timeutil import utcnow
 
@@ -219,7 +219,8 @@ def replay_next(session_id: str = Form(...)):
     if role == "customer":
         # Only lines up to this one: never let later lines leak into the analysis.
         conversation_history = list(
-            mongo.messages.find({"session_id": session_id, "turn_index": {"$lte": turn_index}}).sort("turn_index", 1)
+            mongo.messages.find({"session_id": session_id, "turn_index": {"$lte": turn_index}},
+                                HISTORY_PROJECTION).sort("turn_index", 1)
         )
         out = run_pipeline(
             session_id=session_id,
