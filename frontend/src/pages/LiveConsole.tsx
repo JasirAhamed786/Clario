@@ -35,6 +35,7 @@ import {
   useToast,
 } from '../components/ui'
 import { useSession, type ChatMessage } from '../context/SessionContext'
+import { explainKnowledge } from '../services/api'
 import { useDomain } from '../context/DomainContext'
 import { emotionTone, formatINR, formatTime, humanize, riskTone } from '../lib/format'
 
@@ -50,6 +51,25 @@ export default function LiveConsole() {
   const [replayFile, setReplayFile] = useState<File | null>(null)
   const [replayUploading, setReplayUploading] = useState(false)
   const [dismissedTurn, setDismissedTurn] = useState<number | null>(null)
+  // AI explanations for knowledge cards, fetched only when a card is expanded.
+  const [explanations, setExplanations] = useState<Record<string, { loading: boolean; text?: string; ai?: boolean }>>({})
+
+  const loadExplanation = (index: number) => {
+    const kb = s.latestKnowledgeResults
+    const turn = kb?.turn_index
+    if (!s.sessionId || turn == null || !kb?.results?.[index]) return
+    const key = `${s.sessionId}:${turn}:${index}`
+    if (explanations[key]) return
+    const cached = kb.results[index].why_relevant_llm
+    if (cached) {
+      setExplanations((e) => ({ ...e, [key]: { loading: false, text: cached, ai: true } }))
+      return
+    }
+    setExplanations((e) => ({ ...e, [key]: { loading: true } }))
+    explainKnowledge(s.sessionId, turn, index)
+      .then((r) => setExplanations((e) => ({ ...e, [key]: { loading: false, text: r.why_relevant, ai: r.source === 'llm' } })))
+      .catch(() => setExplanations((e) => ({ ...e, [key]: { loading: false } })))
+  }
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -118,7 +138,9 @@ export default function LiveConsole() {
       if (mode === 'Manual') await s.submitManualMessage(text)
       else await s.submitTurn(text)
     } catch {
-      if (mode === 'Manual') setDraft(text) // keep the pasted text so it can be retried
+      // Keep the text so it can be retried (Manual and Simulator). On retry the
+      // failed bubble is replaced, never duplicated.
+      setDraft((d) => d || text)
     }
   }
 
@@ -391,7 +413,9 @@ export default function LiveConsole() {
               tone="green"
               icon={<Lightbulb className="h-4 w-4" aria-hidden />}
               action={
-                coaching?.confidence != null && coaching.suggested_response ? (
+                coaching?.source === 'rule' && coaching.suggested_response ? (
+                  <Badge tone="neutral">Quick reply (no AI)</Badge>
+                ) : coaching?.confidence != null && coaching.suggested_response ? (
                   <Badge tone="green">{Math.round(coaching.confidence * 100)}% confident</Badge>
                 ) : undefined
               }
@@ -462,8 +486,16 @@ export default function LiveConsole() {
               {pending ? (
                 <Skeleton className="h-20" />
               ) : s.latestKnowledgeResults?.results?.length ? (
-                s.latestKnowledgeResults.results.map((r, i) => (
-                  <details key={i} className="group rounded-lg border border-line p-3">
+                s.latestKnowledgeResults.results.map((r, i) => {
+                  const ex = explanations[`${s.sessionId}:${s.latestKnowledgeResults?.turn_index}:${i}`]
+                  return (
+                  <details
+                    key={i}
+                    className="group rounded-lg border border-line p-3"
+                    onToggle={(e) => {
+                      if ((e.currentTarget as HTMLDetailsElement).open) loadExplanation(i)
+                    }}
+                  >
                     <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
                       <span className="min-w-0">
                         <span className="block truncate font-mono text-xs text-blue-text">{r.source_document}</span>
@@ -471,11 +503,19 @@ export default function LiveConsole() {
                       </span>
                       <Badge tone="blue">{Math.round(r.relevance_score * 100)}%</Badge>
                     </summary>
+                    {ex?.loading ? (
+                      <p className="mt-2 border-t border-line pt-2 text-xs text-ink-subtle">Explaining why this helps…</p>
+                    ) : ex?.text && ex.ai ? (
+                      <p className="mt-2 border-t border-line pt-2 text-xs text-ink">
+                        <span className="font-semibold">Why this helps (AI):</span> {ex.text}
+                      </p>
+                    ) : null}
                     <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-line pt-2 text-xs text-ink-muted">
                       {r.chunk_text}
                     </p>
                   </details>
-                ))
+                  )
+                })
               ) : (
                 <p className="text-sm text-ink-subtle">
                   {s.latestKnowledgeResults?.note
@@ -517,7 +557,7 @@ function SignalCell({ tone, label, value }: { tone: Tone; label: string; value: 
   )
 }
 
-function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Record<string, string>; self: boolean }) {
+const Bubble = React.memo(function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Record<string, string>; self: boolean }) {
   const isAgent = m.role === 'agent'
   return (
     <div className={cn('flex gap-3', isAgent && 'flex-row-reverse')}>
@@ -552,4 +592,4 @@ function Bubble({ m, intentLabels, self }: { m: ChatMessage; intentLabels?: Reco
       </div>
     </div>
   )
-}
+})

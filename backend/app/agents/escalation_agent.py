@@ -108,17 +108,7 @@ Latest customer message:
 
 Assess escalation risk. Output STRICT JSON ONLY."""
 
-    result = {
-        "agent": "escalation_risk",
-        "turn_index": turn_index,
-        "escalation_risk": 0,
-        "risk_level": "low",
-        "reasoning": [],
-        "triggers": [],
-        "recommended_tier": "Tier 1",
-        "recommended_action": "",
-        "alert_triggered": False,
-    }
+    result = base_result(turn_index)
 
     if not groq_client.api_key:
         print("[escalation_agent] GROQ_API_KEY not set. Returning fallback.")
@@ -130,45 +120,70 @@ Assess escalation risk. Output STRICT JSON ONLY."""
             system_prompt=ESCALATION_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             temperature=0.2,
-            max_tokens=1024,
+            max_tokens=settings.MAX_TOKENS_ESCALATION,
+            reasoning_effort=settings.REASONING_EFFORT_ESCALATION,
+            agent="escalation",
         )
         if not isinstance(gres, dict) or "error" in gres:
             print(f"[escalation_agent] API error. Using fallback.")
             return _fallback(result, intent, sentiment, frustration_score, customer_message)
-
-        try:
-            risk = float(gres.get("escalation_risk", 0))
-        except (TypeError, ValueError):
-            risk = 0.0
-        if 0 < risk <= 1:  # tolerate a 0-1 answer
-            risk *= 100
-        risk_int = int(round(max(0.0, min(100.0, risk))))
-
-        # Deterministic floor for mandatory triggers the model may miss.
-        kw = keyword_triggers(customer_message)
-        triggers = [str(t).strip() for t in (gres.get("triggers") or []) if str(t).strip()] if isinstance(gres.get("triggers"), list) else []
-        for score, name, _tier in kw:
-            risk_int = max(risk_int, score)
-            if name not in triggers:
-                triggers.append(name)
-
-        raw = gres.get("reasoning", [])
-        reasons = [str(r).strip() for r in raw[:3] if str(r).strip()] if isinstance(raw, list) else ([raw.strip()] if isinstance(raw, str) and raw.strip() else [])
-
-        level = _level(risk_int)
-        result.update({
-            "escalation_risk": risk_int,
-            "risk_level": level,
-            "reasoning": reasons,
-            "triggers": triggers,
-            "recommended_tier": str(gres.get("recommended_tier") or ("Tier 2" if level == "high" else "Tier 1")),
-            "recommended_action": str(gres.get("recommended_action", "") or "").strip(),
-            "alert_triggered": level == "high",
-        })
-        return result
+        return escalation_result_from_llm(gres, result, customer_message)
     except Exception as e:
         print(f"[escalation_agent] Unexpected error: {type(e).__name__}: {e}. Using fallback.")
         return _fallback(result, intent, sentiment, frustration_score, customer_message)
+
+
+def base_result(turn_index: int) -> dict:
+    return {
+        "agent": "escalation_risk",
+        "turn_index": turn_index,
+        "escalation_risk": 0,
+        "risk_level": "low",
+        "reasoning": [],
+        "triggers": [],
+        "recommended_tier": "Tier 1",
+        "recommended_action": "",
+        "alert_triggered": False,
+    }
+
+
+def escalation_result_from_llm(gres: dict, result: dict, customer_message: str) -> dict:
+    """Validate an LLM escalation answer: clamp the score, apply the keyword
+    trigger floor and recompute risk_level server-side."""
+    try:
+        risk = float(gres.get("escalation_risk", 0))
+    except (TypeError, ValueError):
+        risk = 0.0
+    if 0 < risk <= 1:  # tolerate a 0-1 answer
+        risk *= 100
+    risk_int = int(round(max(0.0, min(100.0, risk))))
+
+    # Deterministic floor for mandatory triggers the model may miss.
+    triggers = ([str(t).strip() for t in (gres.get("triggers") or []) if str(t).strip()]
+                if isinstance(gres.get("triggers"), list) else [])
+    def _norm(t: str) -> str:  # "Legal ... threats" (profile) == "Legal ... threat" (keyword rule)
+        return re.sub(r"s$", "", t.strip().lower())
+
+    for score, name, _tier in keyword_triggers(customer_message):
+        risk_int = max(risk_int, score)
+        if _norm(name) not in {_norm(t) for t in triggers}:
+            triggers.append(name)
+
+    raw = gres.get("reasoning", [])
+    reasons = ([str(r).strip() for r in raw[:3] if str(r).strip()] if isinstance(raw, list)
+               else ([raw.strip()] if isinstance(raw, str) and raw.strip() else []))
+
+    level = _level(risk_int)
+    result.update({
+        "escalation_risk": risk_int,
+        "risk_level": level,
+        "reasoning": reasons,
+        "triggers": triggers,
+        "recommended_tier": str(gres.get("recommended_tier") or ("Tier 2" if level == "high" else "Tier 1")),
+        "recommended_action": str(gres.get("recommended_action", "") or "").strip(),
+        "alert_triggered": level == "high",
+    })
+    return result
 
 
 def _fallback(result: dict, intent: str, sentiment: str, frustration_score: int | None, customer_message: str = "") -> dict:

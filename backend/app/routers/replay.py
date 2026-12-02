@@ -22,15 +22,15 @@ Transcript format accepted by /replay/upload:
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 
-from app.orchestration.pipeline import run_pipeline
+from app.orchestration.pipeline import HISTORY_PROJECTION, run_pipeline
 from app.services.mongo import mongo
+from app.utils.timeutil import utcnow
 
 router = APIRouter(tags=["replay"])
 
@@ -57,7 +57,7 @@ class ReplayUploadResponse(BaseModel):
 
 
 @router.post("/replay/upload", response_model=ReplayUploadResponse)
-async def upload_replay_transcript(
+def upload_replay_transcript(
     session_id: str = Form(...),
     file: UploadFile = File(...),
 ):
@@ -66,6 +66,12 @@ async def upload_replay_transcript(
     Accepts a .txt file with "Customer:"/"Agent:" prefixed lines (see
     _parse_transcript). Stores the parsed transcript against the session
     and resets the step position to 0.
+
+    Uploading (or re-uploading) a transcript clears the session's previous
+    messages: replay turn indexes are transcript positions, so old messages
+    would otherwise be reused and, as history, make the pipeline analyse lines
+    from the old transcript. Plain `def` so the blocking Mongo calls run in the
+    thread pool instead of stalling the event loop.
     """
     mongo.connect()
 
@@ -73,7 +79,10 @@ async def upload_replay_transcript(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    raw_bytes = await file.read()
+    if session.get("mode") not in (None, "Replay"):
+        raise HTTPException(status_code=400, detail="Transcripts can only be uploaded to Replay sessions")
+
+    raw_bytes = file.file.read()
     try:
         raw_text = raw_bytes.decode("utf-8")
     except UnicodeDecodeError:
@@ -86,6 +95,10 @@ async def upload_replay_transcript(
             detail='No recognizable lines found. Use "Customer: ..." / "Agent: ..." per line.',
         )
 
+    removed = mongo.messages.delete_many({"session_id": session_id}).deleted_count
+    if removed:
+        print(f"[replay] Cleared {removed} previous messages for session {session_id}")
+
     mongo.replay_transcripts.update_one(
         {"_id": session_id},
         {"$set": {
@@ -93,7 +106,7 @@ async def upload_replay_transcript(
             "session_id": session_id,
             "turns": turns,
             "position": 0,
-            "uploaded_at": dt.datetime.utcnow(),
+            "uploaded_at": utcnow(),
         }},
         upsert=True,
     )
@@ -171,12 +184,19 @@ def replay_next(session_id: str = Form(...)):
             position=position, total_turns=len(turns),
         )
 
+    # Claim this line atomically: a concurrent "next" (double click) gets a 409
+    # instead of running the pipeline on the same line twice.
+    if not mongo.replay_transcripts.find_one_and_update(
+        {"_id": session_id, "position": position}, {"$inc": {"position": 1}}
+    ):
+        raise HTTPException(status_code=409, detail="Another replay step is already in progress")
+
     current = turns[position]
     role = current.get("role", "customer")
     content = current.get("content", "")
     turn_index = position
 
-    now = dt.datetime.utcnow()
+    now = utcnow()
     existing = mongo.messages.find_one({
         "session_id": session_id, "turn_index": turn_index, "role": role,
     })
@@ -197,8 +217,10 @@ def replay_next(session_id: str = Form(...)):
     customer_simulation = None
 
     if role == "customer":
+        # Only lines up to this one: never let later lines leak into the analysis.
         conversation_history = list(
-            mongo.messages.find({"session_id": session_id}).sort("turn_index", 1)
+            mongo.messages.find({"session_id": session_id, "turn_index": {"$lte": turn_index}},
+                                HISTORY_PROJECTION).sort("turn_index", 1)
         )
         out = run_pipeline(
             session_id=session_id,
@@ -227,10 +249,7 @@ def replay_next(session_id: str = Form(...)):
             }}
         )
 
-    new_position = position + 1
-    mongo.replay_transcripts.update_one(
-        {"_id": session_id}, {"$set": {"position": new_position}}
-    )
+    new_position = position + 1  # already persisted by the atomic claim above
 
     return ReplayNextResponse(
         session_id=session_id,

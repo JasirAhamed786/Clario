@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.domain import COMPANY_PROFILE, DEFAULT_SESSION, get_persona, get_scenario
 from app.services.mongo import mongo
+from app.utils.timeutil import utcnow
 
 router = APIRouter(tags=["sessions"])
 
@@ -79,7 +80,7 @@ def create_session(req: SessionCreateRequest):
         "order_value": order_value,
         "payment_method": payment_method,
         "scenario_preset": preset["id"] if preset else None,
-        "created_at": dt.datetime.utcnow(),
+        "created_at": utcnow(),
         "status": "created",
     }
     mongo.sessions.insert_one(doc)

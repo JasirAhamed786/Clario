@@ -9,11 +9,13 @@ Generates live coaching tips and suggested responses for the support agent.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 
 from app.core.config import settings
-from app.core.domain import INJECTION_GUARD, brand, policy_brief, scope_line, wrap_untrusted
-from app.utils.llm_client import groq_client
+from app.core.domain import INJECTION_GUARD, INTENT_POLICY_SECTIONS, brand, policy_brief, scope_line, wrap_untrusted
+from app.utils.llm_client import llm
+from app.utils.text import best_excerpt
 
 
 def _strip_markdown(text: str) -> str:
@@ -32,7 +34,8 @@ def _strip_markdown(text: str) -> str:
 
 
 _PLACEHOLDER_RE = re.compile(
-    r"\{[^{}\n]{0,40}\}|\[(?:customer(?:'s)?\s*)?name\]|\[customer\]|<\s*name\s*>",
+    r"\{[^{}\n]{0,40}\}|\[(?:customer(?:'s)?\s*)?name\]|\[customer\]|<\s*name\s*>"
+    r"|%[A-Z][A-Z_]{2,30}%",  # %CUSTOMER_NAME% style (seen in a live Simulator reply)
     re.IGNORECASE,
 )
 
@@ -43,46 +46,38 @@ def _strip_placeholders(text: str) -> str:
     if not text:
         return text
     text = _PLACEHOLDER_RE.sub("", text)
-    text = re.sub(r"\bSN-X{3,}\b", "your order", text)
-    text = re.sub(r"\s*\(?\bTKT-X{3,}\b\)?", "", text)
+    text = re.sub(r"\bSN-(?:X{3,}|[*#?]{2,})", "your order", text)
+    text = re.sub(r"\s*\(?\bTKT-(?:X{3,}|[*#?]{2,})\)?", "", text)
     text = re.sub(r"^(Hi|Hello|Hey|Dear)\s*,", r"\1,", text, flags=re.IGNORECASE)
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\s+([,.!?])", r"\1", text)
+    text = re.sub(r",([.!?])", r"\1", text)  # "inconvenience, %NAME%." -> "inconvenience."
     return text.strip()
 
 
-def build_system_prompt() -> str:
+@lru_cache(maxsize=32)
+def build_system_prompt(intent: str | None = None) -> str:
+    """System prompt with only the policy sections the intent needs (full profile when None)."""
     return f"""You are a live coaching copilot for a Tier 1 chat agent at {brand()} e-commerce customer support.
 {scope_line()}
 
 {brand().upper()} POLICY PROFILE (authoritative):
-{policy_brief()}
+{policy_brief(intent)}
 
-Your job: given the customer's message, intent, emotion, frustration, the session context and retrieved
-{brand()} knowledge-base excerpts, draft the best next reply for the agent and coach them.
+Draft the agent's best next reply to the customer's latest message and coach the agent.
 
-Grounding rules:
-- Ground every policy statement in the KB excerpts or the policy profile above. NEVER invent numbers,
-  timelines, amounts, fees or eligibility rules that are not there.
-- If the needed fact is missing, tell the agent to verify it internally, phrase the reply without the number,
-  and set knowledge_gap to a short description of the missing {brand()} policy topic (else empty string).
-- The agent is Tier 1: they may offer goodwill wallet credit or a coupon of at most ₹200. Anything larger
-  must go to Tier 2 (up to ₹1,000) or a supervisor; say so instead of offering it.
-- Follow the tone guidelines: warm, apologetic where appropriate, never blame the courier or the customer,
-  use the customer's name if known, give exact policy timelines, never over-promise.
-- If a KB excerpt seems to contradict the POLICY PROFILE, the POLICY PROFILE wins. In particular, damaged,
-  defective or wrong items reported within 48 hours are eligible for a free replacement OR a full refund.
-- Read the recent conversation: answer the customer's latest message in context, never ask again for
-  details they already gave (order ID, delivery date, photos), and keep facts consistent with earlier turns.
-- The reply must be ready to send: use the customer's real name only if it appears in the conversation,
-  otherwise greet without a name. Never output template placeholders such as {{name}}, [Customer Name] or
-  SN-XXXXXXX; if the order ID is unknown, ask for it.
-- Never invent ticket IDs, reference numbers, tracking numbers or dates. Reuse an ID only if it already
-  appears in the conversation; otherwise say a ticket will be raised and its ID shared.
-- Offer goodwill credit only when it is warranted (repeat contact, a missed SLA, a damaged/wrong item) and at
-  most once per conversation; do not repeat the offer every turn.
-- Use the payment method from the session context when quoting refund timelines.
-- For out_of_scope messages, suggest a polite, friendly redirect back to {brand()} orders and shopping help.
+Rules:
+- Ground every policy statement in the profile or the KB excerpts; never invent numbers, timelines, fees or
+  eligibility. If a fact is missing, word the reply without it, tell the agent to verify, and set knowledge_gap
+  to the missing {brand()} policy topic (else ""). If an excerpt contradicts the profile, the profile wins.
+- The agent is Tier 1: goodwill credit or coupon up to ₹200 only, and only when warranted (repeat contact,
+  missed SLA, damaged/wrong item), at most once per conversation. Larger amounts: say it goes to Tier 2/supervisor.
+- Follow the tone guidelines. Answer in context; never re-ask for details already given; stay consistent.
+- Ready to send: the customer's real name only if it appears in the chat; no placeholders ({{name}},
+  [Customer Name], SN-XXXXXXX); ask for the order ID if unknown. Never invent ticket, tracking or reference
+  IDs or dates: reuse one from the chat or say a ticket will be raised.
+- Quote refund timelines for the session's payment method.
+- out_of_scope: a friendly redirect to {brand()} orders and shopping help.
 
 {INJECTION_GUARD}
 
@@ -112,15 +107,19 @@ def run_coaching_agent(
     product_context: str = "",
     scenario: str = "",
     conversation_history: list[dict[str, Any]] | None = None,
+    risk_level: str | None = None,
     **_: Any,
 ) -> dict:
     """Generate a coaching suggestion using Groq. Never raises."""
     recommended_kb = recommended_kb or []
 
     # Build a compact representation of the recommended knowledge (if any).
+    # Top chunks, each trimmed to the window that best matches this message
+    # (keeps the relevant timeline/limit instead of the chunk's first N chars).
     kb_lines = []
-    for r in recommended_kb[:3]:
-        snippet = r.get("chunk_text", "")[:1800]
+    focus = f"{customer_message} {intent.replace('_', ' ')}"
+    for r in recommended_kb[:settings.COACHING_KB_CHUNKS]:
+        snippet = best_excerpt(r.get("chunk_text", ""), focus, settings.COACHING_KB_CHARS)
         src = r.get("source_document", "unknown")
         if snippet:
             kb_lines.append(f"- ({src}) {snippet}")
@@ -135,7 +134,7 @@ def run_coaching_agent(
     if history and history[-1].get("role") == "customer" and history[-1].get("content") == customer_message:
         history = history[:-1]
     history_text = "\n".join(
-        f"[{str(m.get('role', 'unknown')).upper()}]: {m.get('content', '')}" for m in history[-8:]
+        f"[{str(m.get('role', 'unknown')).upper()}]: {m.get('content', '')}" for m in history[-settings.COACHING_HISTORY_MESSAGES:]
     ) or "(start of conversation)"
 
     user_prompt = f"""Session context: {product_context or "(not set)"}
@@ -152,7 +151,7 @@ Detected sentiment/emotion: {sentiment}
 Frustration score: {fr_score_text}
 
 Retrieved {brand()} knowledge-base excerpts:
-{kb_text}
+{wrap_untrusted(kb_text)}
 
 Generate a coaching suggestion. Output STRICT JSON ONLY."""
 
@@ -169,17 +168,20 @@ Generate a coaching suggestion. Output STRICT JSON ONLY."""
         "knowledge_gap": "",
     }
 
-    if not groq_client.api_key:
-        print("[coaching_agent] WARNING: GROQ_API_KEY not set. Returning fallback.")
+    if not llm.available():
+        print("[coaching_agent] WARNING: no LLM key set. Returning fallback.")
         return _fallback(result, intent, sentiment)
 
     try:
-        gres = groq_client.generate_json(
-            model=settings.GROQ_COACHING_MODEL,
-            system_prompt=COACHING_SYSTEM_PROMPT,
+        gres = llm.generate_json(
+            agent="coaching",
+            system_prompt=build_system_prompt(intent if intent in INTENT_POLICY_SECTIONS else None),
             user_prompt=user_prompt,
             temperature=0.3,
-            max_tokens=1024,  # Increased to prevent token cutoffs
+            max_tokens=settings.MAX_TOKENS_COACHING,
+            # High-risk turns (legal threats, chargebacks, repeat contacts) get more reasoning.
+            reasoning_effort=(settings.REASONING_EFFORT_COACHING_HIGH_RISK if risk_level == "high"
+                              else settings.REASONING_EFFORT_COACHING),
         )
 
         if isinstance(gres, dict) and "error" in gres:

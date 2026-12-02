@@ -8,12 +8,12 @@ flagged with is_fallback=True and carry no score, so analytics can exclude them.
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any
 
 from app.core.config import settings
 from app.core.domain import INJECTION_GUARD, brand, policy_brief, scope_line, wrap_untrusted
-from app.utils.llm_client import gemini_client
+from app.utils.llm_client import llm
+from app.utils.timeutil import utcnow
 
 QA_RUBRIC = [
     ("policy_accuracy", "Quoted ShopNest policies, timelines and limits correctly"),
@@ -87,13 +87,14 @@ Full transcript:
 Evaluate and return STRICT JSON matching the schema."""
 
     try:
-        if gemini_client.api_key:
-            result = gemini_client.generate_json(
-                model=settings.GEMINI_KNOWLEDGE_MODEL,
+        if llm.available():
+            result = llm.generate_json(
+                agent="summary",
                 system_prompt=SUMMARY_SYSTEM_PROMPT,
                 user_prompt=user_prompt,
                 temperature=0.3,
-                max_tokens=2048,
+                max_tokens=settings.MAX_TOKENS_SUMMARY,
+                reasoning_effort=settings.REASONING_EFFORT_SUMMARY,
             )
             score = _clamp(result.get("resolution_quality_score")) if isinstance(result, dict) else None
             if isinstance(result, dict) and "interaction_summary" in result and score is not None:
@@ -109,7 +110,7 @@ Evaluate and return STRICT JSON matching the schema."""
                     "coaching_recommendations": result.get("coaching_recommendations", []) or [],
                     "escalation_triggers": result.get("escalation_triggers", []) or [],
                     "knowledge_gaps": result.get("knowledge_gaps", []) or [],
-                    "generated_at": dt.datetime.utcnow().isoformat(),
+                    "generated_at": utcnow().isoformat(),
                 }
             print(f"[summary_agent] Unusable Gemini response; using fallback.")
     except Exception as e:
@@ -131,6 +132,6 @@ def _fallback_summary(session_id: str, note: str) -> dict:
         "coaching_recommendations": [],
         "escalation_triggers": [],
         "knowledge_gaps": [],
-        "generated_at": dt.datetime.utcnow().isoformat(),
+        "generated_at": utcnow().isoformat(),
         "note": note,
     }

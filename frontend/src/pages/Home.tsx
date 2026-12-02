@@ -59,15 +59,22 @@ interface Kpis {
   openEscalations: number | null
 }
 
+// Home KPIs are cached briefly: every visit to Home used to refetch the whole
+// analytics dashboard, 200 sessions and the alert queue.
+const KPI_TTL_MS = 30_000
+let kpiCache: { at: number; kpis: Kpis } | null = null
+
 function useHomeKpis(): { kpis: Kpis; loading: boolean } {
-  const [kpis, setKpis] = useState<Kpis>({ sessionsToday: null, avgQuality: null, openEscalations: null })
-  const [loading, setLoading] = useState(true)
+  const fresh = kpiCache && Date.now() - kpiCache.at < KPI_TTL_MS ? kpiCache.kpis : null
+  const [kpis, setKpis] = useState<Kpis>(fresh ?? { sessionsToday: null, avgQuality: null, openEscalations: null })
+  const [loading, setLoading] = useState(!fresh)
   useEffect(() => {
+    if (fresh) return
     let alive = true
     const today = new Date().toDateString()
     Promise.allSettled([getAnalyticsDashboard(), listSessions(200), getEscalationAlerts('high')]).then(([a, s, e]) => {
       if (!alive) return
-      setKpis({
+      const next: Kpis = {
         avgQuality:
           a.status === 'fulfilled' && a.value.summary.completed_reports ? a.value.summary.avg_resolution_score : null,
         sessionsToday:
@@ -78,12 +85,18 @@ function useHomeKpis(): { kpis: Kpis; loading: boolean } {
               }).length
             : null,
         openEscalations: e.status === 'fulfilled' ? e.value.alerts.length : null,
-      })
+      }
+      // Cache only complete results, so a failed request is retried next visit.
+      if (a.status === 'fulfilled' && s.status === 'fulfilled' && e.status === 'fulfilled') {
+        kpiCache = { at: Date.now(), kpis: next }
+      }
+      setKpis(next)
       setLoading(false)
     })
     return () => {
       alive = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return { kpis, loading }
 }

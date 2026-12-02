@@ -1,61 +1,53 @@
 """
 pipeline.py
 
-LangGraph orchestration pipeline — Milestone 2 real implementation,
-now extended for Milestone 3 Manual + Replay mode support.
+Per-turn orchestration of the coaching agents.
 
-Staged flow:
-- Stage 1a: Customer Simulator runs FIRST in Simulator Mode ONLY — it
-  must produce this turn's customer message before Intent/Sentiment can
-  analyze it (see Stage 1b fix note below).
-- Stage 1b: Intent & Sentiment Analysis runs on that fresh message
-  (or on the externally-supplied message in Manual/Replay mode).
-- Stage 2: Knowledge Recommendation runs for every e-commerce intent
-  except out_of_scope
-- Stage 3: Coaching & Response Suggestion (Groq, every turn)
-- Stage 4: Escalation Risk Monitor (Groq, every turn)
-- Stage 5: Post-Interaction Summary (real Gemini agent, run separately
-  after a session ends — see summary_agent.py / reports.py)
+Flow for one customer message:
+1. Customer Simulator (Simulator mode only) runs FIRST: it produces this
+   turn's customer message, which everything below analyses. (Running it in
+   parallel used to pair a fresh message with the previous turn's analysis.)
+2. Fast path (fast_path.py): trivial messages ("ok", "thanks", "hi", emoji)
+   reuse the previous turn's analysis with ZERO LLM calls (source="rule").
+3. Intent & sentiment + escalation risk: ONE structured LLM call
+   (intent_escalation_agent.py) with the keyword trigger floor and
+   server-side risk_level.
+4. Knowledge retrieval (Chroma) for every intent except out_of_scope.
+5. Coaching & response suggestion, grounded in the retrieved knowledge;
+   high-risk turns get more reasoning effort.
+The post-interaction summary runs separately when a session ends
+(summary_agent.py / reports.py).
 
-FIX (previously a bug): Stage 1a and 1b used to run concurrently via
-ThreadPoolExecutor. In Simulator mode this meant Intent/Sentiment
-analyzed the last customer message already sitting in
-conversation_history — i.e. the PREVIOUS turn — while the Simulator
-generated the NEW message in parallel. The API response then paired a
-brand-new customer_simulation.customer_message with a stale
-intent_sentiment reading, so the coaching console always displayed
-sentiment for the message before the one on screen. Simulator now runs
-first and its output feeds Intent/Sentiment.
+Manual / Replay: the caller (conversation.py / replay.py) persists the
+customer message BEFORE calling this pipeline, so it is read from
+conversation_history and surfaced back through
+customer_simulation.customer_message, keeping one response contract for
+all three modes.
 
-Manual / Replay mode support:
-  In these two modes, the "customer message" doesn't come from the
-  Simulator Agent — in Manual mode the agent pastes it in, in Replay mode
-  it comes from an uploaded transcript. Either way, the caller (see
-  conversation.py / replay.py) persists that text as a role="customer"
-  message BEFORE calling this pipeline, so customer_message_to_analyze
-  (extracted below from conversation_history) already holds the right
-  text. The only change needed here is surfacing that same text back out
-  through customer_simulation.customer_message, so the frontend's existing
-  contract (which always reads customer_simulation.customer_message from
-  the pipeline response) keeps working identically across all three modes
-  without any special-casing on the client.
-
-Includes:
-- Retry-with-backoff for 429 rate limit errors
-- Clear error logging showing which agent failed and why
+Every agent call is wrapped by _safe_run_agent: agents never raise and
+always fall back.
 """
 
 from __future__ import annotations
 
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
-from app.agents.intent_sentiment_agent import run_intent_sentiment_agent
+from app.agents.coaching_agent import run_coaching_agent
+from app.agents.escalation_agent import _fallback as escalation_fallback
+from app.agents.escalation_agent import base_result as base_escalation
+from app.agents.intent_escalation_agent import _fallback as triage_fallback
+from app.agents.intent_escalation_agent import run_intent_escalation_agent
 from app.agents.knowledge_agent import run_knowledge_agent
 from app.agents.simulator_agent import run_simulator_agent
-from app.agents.coaching_agent import run_coaching_agent
-from app.agents.escalation_agent import run_escalation_agent
+from app.core.config import settings
+from app.orchestration.fast_path import build_fast_path_results, classify_fast_path
+
+
+# What the pipeline reads from stored history: the agents use role/content,
+# the fast path the previous turn's results, the simulator frustration_level.
+# Past coaching results are never read, so they are not loaded on every turn.
+HISTORY_PROJECTION = {"coaching_result": 0}
 
 
 def run_pipeline(
@@ -72,13 +64,7 @@ def run_pipeline(
 ) -> dict:
     """Execute the orchestration pipeline with REAL agent calls.
 
-    Pipeline order:
-    1. Customer Simulator (Simulator mode only) — generates this turn's
-       customer message first
-    2. Intent & Sentiment Analysis — analyzes that fresh message
-    3. Knowledge Recommendation (every intent except out_of_scope)
-    4. Coaching & Response Suggestion (Groq, every turn)
-    5. Escalation Risk Monitor (Groq, every turn)
+    See the module docstring for the order of the steps.
 
     Args:
         session_id: The current session ID.
@@ -170,7 +156,21 @@ def run_pipeline(
 
     skip_intent = not customer_message_to_analyze or not customer_message_to_analyze.strip()
 
-    if skip_intent:
+    # Fast path: trivial messages ("ok", "thanks", "hi", emoji) skip every LLM
+    # call and reuse the previous turn's analysis (see fast_path.py for the
+    # exact conditions). Results keep the agents' shapes plus source="rule".
+    fast_category = None
+    if settings.FAST_PATH_ENABLED and not skip_intent:
+        fast_category = classify_fast_path(customer_message_to_analyze, conversation_history)
+    fast_results: dict[str, dict] | None = None
+    if fast_category:
+        print(f"[pipeline] FAST PATH ({fast_category}): no LLM calls for this turn")
+        fast_results = build_fast_path_results(
+            category=fast_category, message=customer_message_to_analyze,
+            turn_index=turn_index, history=conversation_history,
+        )
+        intent_sentiment = fast_results["intent_sentiment"]
+    elif skip_intent:
         print("[pipeline] Intent & Sentiment SKIPPED — no customer message to analyze")
         intent_sentiment = {
             "agent": "intent_sentiment",
@@ -181,19 +181,30 @@ def run_pipeline(
             "satisfaction_trend": "baseline",
             "note": "skipped — no customer message available for analysis",
         }
+        # No message to analyse: escalation comes from the rules, no LLM call.
+        escalation = escalation_fallback(base_escalation(turn_index), "out_of_scope", "neutral", None, "")
     else:
-        print(f"[pipeline] Intent & Sentiment Analysis (turn {turn_index})")
-        intent_sentiment = _safe_run_agent(
-            agent_name="intent_sentiment",
-            agent_func=run_intent_sentiment_agent,
+        # Intent/sentiment and escalation risk share the same inputs, so they
+        # are produced by ONE structured LLM call (same output shapes as the
+        # two former agents; keyword floor + server-side risk_level kept).
+        print(f"[pipeline] Intent & Escalation, one call (turn {turn_index})")
+        triage = _safe_run_agent(
+            agent_name="intent_escalation",
+            agent_func=run_intent_escalation_agent,
             session_id=session_id,
             customer_message=customer_message_to_analyze,
             turn_index=turn_index,
-            conversation_context=conversation_history,
+            conversation_history=conversation_history,
+            product_context=product_context,
         )
+        if not isinstance(triage.get("intent_sentiment"), dict) or not isinstance(triage.get("escalation"), dict):
+            triage = triage_fallback(customer_message_to_analyze, turn_index)
+        intent_sentiment = triage["intent_sentiment"]
+        escalation = triage["escalation"]
         print(f"[pipeline] Intent: {intent_sentiment.get('intent')} | "
               f"Emotion: {intent_sentiment.get('emotion')} | "
-              f"Frustration: {intent_sentiment.get('frustration_score')}")
+              f"Frustration: {intent_sentiment.get('frustration_score')} | "
+              f"Escalation: {escalation.get('risk_level')} ({escalation.get('escalation_risk')})")
 
     # ============================================================
     # Manual / Replay: surface the externally-supplied customer message
@@ -211,6 +222,18 @@ def run_pipeline(
                 customer_simulation.get("internal_frustration_level", 35),
             ),
             "note": f"{mode} mode — message supplied externally, not simulator-generated",
+        }
+
+    if fast_results is not None:
+        return {
+            "session_id": session_id,
+            "mode": mode,
+            "turn_index": turn_index,
+            "intent_sentiment": fast_results["intent_sentiment"],
+            "knowledge": fast_results["knowledge"],
+            "coaching": fast_results["coaching"],
+            "escalation": fast_results["escalation"],
+            "customer_simulation": customer_simulation,
         }
 
     # ============================================================
@@ -258,7 +281,7 @@ def run_pipeline(
         print(f"[pipeline] Knowledge: {len(result.get('results', []))} results found")
         return result
 
-    def _do_coaching(recommended_kb: list[dict[str, Any]]) -> dict:
+    def _do_coaching(recommended_kb: list[dict[str, Any]], risk_level: str | None = None) -> dict:
         print(f"[pipeline] Coaching (turn {turn_index})")
         result = _safe_run_agent(
             agent_name="coaching",
@@ -273,38 +296,16 @@ def run_pipeline(
             product_context=product_context,
             scenario=scenario,
             conversation_history=conversation_history,
+            risk_level=risk_level,
         )
         print(f"[pipeline] Coaching suggested_response "
               f"({len(result.get('suggested_response', ''))} chars)")
         return result
 
-    def _do_escalation() -> dict:
-        print(f"[pipeline] Escalation Risk (turn {turn_index})")
-        result = _safe_run_agent(
-            agent_name="escalation",
-            agent_func=run_escalation_agent,
-            session_id=session_id,
-            intent=intent_sentiment.get("intent", "out_of_scope"),
-            sentiment=intent_sentiment.get("emotion", "neutral"),
-            frustration_score=intent_sentiment.get("frustration_score"),
-            turn_index=turn_index,
-            customer_message=customer_message_to_analyze,
-            product_context=product_context,
-            conversation_history=conversation_history,
-        )
-        print(f"[pipeline] Escalation risk: {result.get('risk_level')} "
-              f"({result.get('escalation_risk')})")
-        return result
-
-    # Knowledge can run in parallel with escalation; coaching needs the
-    # knowledge result, so we run knowledge + escalation concurrently first,
-    # then coaching once knowledge is available.
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        knowledge_fut = executor.submit(_do_knowledge)
-        escalation = executor.submit(_do_escalation).result()
-        knowledge_result = knowledge_fut.result()
-
-    coaching = _do_coaching(knowledge_result.get("results", []))
+    # Escalation was produced together with intent above, so the remaining
+    # steps are sequential: knowledge retrieval feeds coaching.
+    knowledge_result = _do_knowledge()
+    coaching = _do_coaching(knowledge_result.get("results", []), escalation.get("risk_level"))
 
     # ============================================================
     # Build and return the combined pipeline result

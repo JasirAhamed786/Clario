@@ -13,7 +13,6 @@ in query_chroma().
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 from typing import Any
 
@@ -22,6 +21,7 @@ from chromadb.config import Settings as ChromaSettings
 from sentence_transformers import SentenceTransformer
 
 from app.core.config import settings
+from app.utils.timeutil import utcnow
 
 
 class RAGService:
@@ -50,6 +50,8 @@ class RAGService:
             from pypdf import PdfReader
 
             reader = PdfReader(BytesIO(raw_bytes))
+            if len(reader.pages) > settings.MAX_PDF_PAGES:
+                raise ValueError(f"PDF has {len(reader.pages)} pages; the limit is {settings.MAX_PDF_PAGES}")
             text_parts: list[str] = []
             for page in reader.pages:
                 text_parts.append(page.extract_text() or "")
@@ -117,10 +119,10 @@ class RAGService:
         # Re-uploading the same file replaces its chunks instead of duplicating them.
         self.shared_collection.delete(where={"source_document": filename})
 
-        upload_date = dt.datetime.utcnow().isoformat()
+        upload_date = utcnow().isoformat()
 
         # Generate unique IDs with a prefix to avoid collisions across uploads
-        ids = [f"{filename}_chunk_{i}_{dt.datetime.utcnow().timestamp()}" for i in range(len(chunks))]
+        ids = [f"{filename}_chunk_{i}_{utcnow().timestamp()}" for i in range(len(chunks))]
 
         metadatas = [
             {

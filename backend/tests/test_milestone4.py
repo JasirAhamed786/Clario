@@ -41,8 +41,8 @@ def test_summary_agent_real_response_is_not_fallback():
         "escalation_triggers": [],
         "knowledge_gaps": [],
     }
-    with patch.object(summary_agent.gemini_client, "api_key", "k"), \
-         patch.object(summary_agent.gemini_client, "generate_json", return_value=fake):
+    with patch.object(summary_agent.llm, "available", return_value=True), \
+         patch.object(summary_agent.llm, "generate_json", return_value=fake):
         result = run_summary_agent(session_id="s2", conversation_history=HISTORY)
     assert result["is_fallback"] is False
     assert result["resolution_quality_score"] == 82
@@ -50,7 +50,7 @@ def test_summary_agent_real_response_is_not_fallback():
 
 
 def test_summary_agent_bad_llm_output_falls_back():
-    with patch.object(summary_agent.gemini_client, "api_key", "k"), \
-         patch.object(summary_agent.gemini_client, "generate_json", return_value={"error": "boom"}):
+    with patch.object(summary_agent.llm, "available", return_value=True), \
+         patch.object(summary_agent.llm, "generate_json", return_value={"error": "boom"}):
         result = run_summary_agent(session_id="s3", conversation_history=HISTORY)
     assert result["is_fallback"] is True

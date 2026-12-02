@@ -10,11 +10,11 @@ Used by backend/scripts/seed_ecommerce_kb.py and by the startup auto-seed.
 
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 from uuid import uuid4
 
 from app.core.config import settings
+from app.utils.timeutil import utcnow
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 KB_DIR = REPO_ROOT / "knowledge_base" / "ecommerce"
@@ -66,7 +66,7 @@ def seed(reset: bool = False, kb_dir: Path = KB_DIR) -> dict[str, int]:
         mongo.knowledge_docs.update_one(
             {"filename": path.name},
             {
-                "$set": {"filename": path.name, "upload_date": dt.datetime.utcnow(),
+                "$set": {"filename": path.name, "upload_date": utcnow(),
                          "chunk_count": n, "source": "shopnest_pack"},
                 "$setOnInsert": {"_id": str(uuid4())},
             },

@@ -249,3 +249,10 @@ def test_retrieval_query_adds_context_for_short_followups():
     assert "mixer grinder" in q and q.endswith("Yesterday evening.")
     long = "My UPI payment was debited twice for order SN-1234567 but the app shows payment failed again"
     assert build_retrieval_query(long, hist) == long
+
+
+def test_placeholder_ids_with_symbols_are_stripped():
+    from app.agents.coaching_agent import _strip_placeholders
+
+    assert _strip_placeholders("I've opened a ticket (TKT-**) for you.") == "I've opened a ticket for you."
+    assert "SN-**" not in _strip_placeholders("Your order SN-** is on its way.")

@@ -64,7 +64,11 @@ export default function SessionConfig() {
   }
 
   const valueNum = Number(orderValue)
-  const valueError = orderValue && (!Number.isFinite(valueNum) || valueNum < 0) ? 'Enter a valid amount in rupees' : null
+  const valueError = !String(orderValue).trim()
+    ? 'Enter the order value in rupees'
+    : !Number.isFinite(valueNum) || valueNum < 0
+      ? 'Enter a valid amount in rupees'
+      : null
   const codLimitWarn = payment === 'Cash on Delivery' && valueNum > 50000
 
   const submit = async (e: React.FormEvent) => {

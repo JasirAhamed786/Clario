@@ -94,6 +94,8 @@ export interface ConversationTurnResponse {
     policy_references?: string[]
     knowledge_gap?: string
     confidence?: number
+    /** "rule" when the backend fast path answered a trivial message without an LLM. */
+    source?: string
   }
   escalation: {
     escalation_risk: number
@@ -257,14 +259,6 @@ export async function uploadKnowledgeBase(file: File): Promise<UploadKnowledgeRe
   return postForm<UploadKnowledgeResponse>('/api/knowledge/upload', formData)
 }
 
-export async function queryKnowledge(query: string, sourceDoc?: string): Promise<KnowledgeQueryResponse> {
-  return postJson<KnowledgeQueryResponse>('/api/knowledge/query', {
-    query,
-    top_k: 3,
-    filter_source_document: sourceDoc || null,
-  } as KnowledgeQueryRequest)
-}
-
 export async function startSimulator(data: SimulatorStartRequest): Promise<SimulatorStartResponse> {
   return postJson<SimulatorStartResponse>('/api/simulator/start', data)
 }
@@ -294,11 +288,14 @@ export async function replayStatus(
 export async function replayNext(sessionId: string): Promise<ReplayNextResponse> {
   const formData = new FormData()
   formData.append('session_id', sessionId)
-  return postForm<ReplayNextResponse>('/api/replay/next', formData)
+  // A customer line runs the full coaching pipeline: same timeout as a Simulator turn.
+  return postForm<ReplayNextResponse>('/api/replay/next', formData, SIMULATOR_TURN_TIMEOUT_MS)
 }
 
-export async function fetchHealth(): Promise<{ status: string; domain: string; brand: string }> {
-  return request<{ status: string; domain: string; brand: string }>('/api/health')
+/** True when a request() error was an HTTP status in `statuses`. */
+export function isHttpStatus(err: unknown, ...statuses: number[]): boolean {
+  const msg = err instanceof Error ? err.message : ''
+  return statuses.some((s) => msg.startsWith(`HTTP ${s}`))
 }
 
 // ─── Domain (ShopNest company profile) ────────────────────────────
@@ -415,10 +412,6 @@ export async function getReports(): Promise<ReportsListResponse> {
   return request<ReportsListResponse>('/api/reports')
 }
 
-export async function getReport(id: string): Promise<ReportDoc> {
-  return request<ReportDoc>(`/api/reports/${id}`)
-}
-
 // Report generation runs an LLM over the whole transcript — allow longer.
 export async function generateReport(sessionId: string): Promise<ReportDoc> {
   return request<ReportDoc>(`/api/reports/generate/${sessionId}`, { method: 'POST' }, SIMULATOR_TURN_TIMEOUT_MS)
@@ -439,6 +432,19 @@ export interface CoachingFeedItem {
 
 export async function getCoachingFeed(sessionId: string): Promise<{ session_id: string; items: CoachingFeedItem[] }> {
   return request<{ session_id: string; items: CoachingFeedItem[] }>(`/api/coaching/feed/${sessionId}`)
+}
+
+export interface KnowledgeExplanation {
+  why_relevant: string
+  /** "llm" (AI explanation, cached server-side) or "rule" (AI unavailable). */
+  source: string
+  cached: boolean
+}
+
+/** AI explanation for one knowledge card; called only when the card is expanded. */
+export async function explainKnowledge(sessionId: string, turnIndex: number, index: number): Promise<KnowledgeExplanation> {
+  const q = new URLSearchParams({ session_id: sessionId, turn_index: String(turnIndex), index: String(index) })
+  return request<KnowledgeExplanation>(`/api/knowledge/explain?${q}`)
 }
 
 export interface EscalationAlertItem {
