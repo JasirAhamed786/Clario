@@ -18,7 +18,42 @@ from app.core.domain import COMPANY_PROFILE, DOMAIN_NAME
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     startup()
+    # Warm-up runs in the background so the server is ready immediately.
+    import threading
+
+    threading.Thread(target=warm_up, name="warm-up", daemon=True).start()
     yield
+
+
+def warm_up() -> None:
+    """Pay the one-off costs before the first user turn instead of during it:
+    the google.genai import (~5 s), the SDK clients and their TLS connections,
+    and the first embedding + Chroma query. Without this the first turn after
+    a restart took ~19 s instead of ~3 s. Uses only free calls (model lists)."""
+    import time
+
+    t0 = time.perf_counter()
+    try:
+        from app.services.rag import rag_service
+
+        rag_service.query_chroma("warm up", top_k=1)
+    except Exception as e:
+        print(f"[warm-up] retrieval skipped: {type(e).__name__}: {e}")
+    try:
+        from app.utils.llm_client import llm
+
+        for name, client in llm.clients.items():
+            if not client.api_key:
+                continue
+            try:
+                sdk = client._get_client()
+                # Opens the HTTP connection pool (no tokens used).
+                sdk.models.list()
+            except Exception as e:
+                print(f"[warm-up] {name} skipped: {type(e).__name__}: {e}")
+    except Exception as e:
+        print(f"[warm-up] LLM clients skipped: {type(e).__name__}: {e}")
+    print(f"[warm-up] done in {time.perf_counter() - t0:.1f}s")
 
 
 app = FastAPI(title=f"Clario: {DOMAIN_NAME} copilot for {COMPANY_PROFILE['brand']}", lifespan=lifespan)
