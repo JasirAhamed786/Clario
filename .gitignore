@@ -23,3 +23,6 @@ __pycache__/
 
 # Local Chroma vector store (rebuilt by scripts/seed_ecommerce_kb.py)
 backend/chroma_data/
+
+# Local report/poster drafts (never committed)
+Claude outputs/
