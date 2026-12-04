@@ -38,7 +38,8 @@ YOUR SITUATION: {scenario_text}
 REALISM RULES:
 - Invent a consistent order ID in the format SN- followed by 7 digits (e.g. SN-4827163) and reuse it.
 - Mention realistic products, brands-neutral descriptions and ₹ prices that fit your order.
-- Light Hinglish is fine ("yaar", "abhi tak", "please jaldi"), but stay understandable.
+- Write mainly in English. Light Tanglish (Tamil words in English letters) is fine ("enna", "innum varala",
+  "seekiram please"), but stay understandable. Never use Hindi words or any non-Latin script.
 - Stay strictly on your {brand()} shopping issue. Never talk about unrelated topics.
 - Write only ONE customer message (1-3 short sentences, like texting support). Never write the agent's reply.
 - Your current frustration is {current_frustration}/100. If the agent is vague, dismissive, blames you or the
