@@ -138,7 +138,8 @@ def run_simulator_agent(
     user_prompt = f"""Here is the conversation so far:
 {wrap_untrusted(conversation_context or "(no messages yet: write your opening message)")}
 
-Generate the NEXT customer message as your assigned persona in STRICT JSON format."""
+Generate the NEXT customer message as your assigned persona in STRICT JSON format.
+Language: mainly English, light Tanglish allowed. Never use Hindi words, even if earlier messages did."""
 
     customer_message = None
     final_frustration = baseline_frustration
