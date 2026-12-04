@@ -260,7 +260,7 @@ export default function LiveConsole() {
         </div>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* ── Chat ── */}
         <Card className="flex h-[calc(100vh-15rem)] min-h-[520px] flex-col">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
@@ -363,7 +363,7 @@ export default function LiveConsole() {
                   aria-label={mode === 'Manual' ? 'Customer message' : 'Your reply to the customer'}
                   placeholder={mode === 'Manual' ? 'Paste the customer message…' : 'Type your reply to the customer… (Enter to send)'}
                   wrapClassName="flex-1"
-                  className="max-h-40 min-h-[44px]"
+                  className="max-h-40 min-h-[44px] !resize-none"
                   disabled={pending}
                 />
                 <Button type="submit" loading={pending} disabled={!draft.trim()} icon={!pending ? <Send className="h-4 w-4" aria-hidden /> : undefined}>
@@ -374,8 +374,8 @@ export default function LiveConsole() {
           </div>
         </Card>
 
-        {/* ── Insights ── */}
-        <div className="space-y-4">
+        {/* ── Insights: same height as the chat, scrolls on its own ── */}
+        <div className="space-y-4 xl:h-[calc(100vh-15rem)] xl:min-h-[520px] xl:overflow-y-auto xl:pr-1 [scrollbar-gutter:stable] [scrollbar-width:thin]">
           <Card stripe="blue">
             <CardHeader title="Customer signals" tone="blue" icon={<Sparkles className="h-4 w-4" aria-hidden />} />
             <div className="space-y-4 p-5">
